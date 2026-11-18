@@ -70,7 +70,8 @@ The `canonical_form` projection adds no leaf: the artifact leaves are the canoni
 
 ### 3.2 Projections
 
-Each projection is a list in canonical form:
+Each projection is a list in canonical form. A superseded artifact stays a leaf, for the record
+and for inspection, and appears in no projection (SU-7):
 
 - **`identity_index`**: one mapping per admitted artifact, `{identity, kind, canonical_form_digest}`,
   sorted by identity.
@@ -88,8 +89,8 @@ The root is the snapshot's self-description (SN-5, SN-6). It is a mapping in can
 |---|---|
 | `format` | `pgc-ri2-snapshot-v0` |
 | `claimed_profile` | The identity of the platform profile the snapshot claims |
-| `provenance` | `{proposal, baseline, proposed_by}`, from the proposal |
-| `leaves` | One `{type, name, digest}` per leaf, sorted by type, then name. An artifact's entry also holds its `kind` |
+| `provenance` | `{proposal, baseline, proposed_by}`, from the proposal. `baseline` is the identity of the snapshot the proposal changed, or `none` at genesis |
+| `leaves` | One `{type, name, digest}` per leaf, sorted by type, then name. An artifact's entry also holds its `kind`, and a superseded artifact's entry holds `superseded_by`: the identity of its successor |
 | `integrity` | `{value: sha256_of_these_root_bytes, covers: [this_root, every_leaf_this_root_lists]}` |
 
 **The snapshot's identity is the digest of the root's bytes.** The root lists every leaf's digest,
