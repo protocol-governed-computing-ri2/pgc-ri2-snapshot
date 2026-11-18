@@ -124,6 +124,10 @@ path can leave the folder.
 **A file name proves nothing.** Acceptance reads each leaf at the path its listed name gives, and
 trusts only the digest it recomputes from the bytes.
 
+**Hidden files are not part of a snapshot.** A file or folder whose name starts with `.` holds what
+an operating system or an editor keeps, such as `.DS_Store`. No leaf path starts with `.`, and
+nothing reads a file the root does not list, so acceptance passes over hidden files.
+
 Sealing writes the folder under a temporary name and renames it when complete, so a failed seal
 leaves nothing behind.
 
@@ -135,6 +139,7 @@ Acceptance trusts no recorded value. It refuses the snapshot whole at the first 
 2. **Integrity.** Each listed leaf exists at the path its type and name give (§3.4), its digest
    equals its listed digest, and its bytes are canonical, except a component's. An artifact leaf
    declares the identity and the kind it is listed under.
-3. **Totality.** The folder holds `root.json` and the listed leaves, and nothing else.
+3. **Totality.** The folder holds `root.json` and the listed leaves, and nothing else apart from
+   hidden files (§3.4).
 4. **Claimed profile.** The claimed profile is an artifact leaf of kind `platform_profile`.
 5. **Store index.** The store index lists exactly the other leaves, with their sizes and types.
