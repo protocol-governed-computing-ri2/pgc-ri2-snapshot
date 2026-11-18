@@ -143,3 +143,12 @@ Acceptance trusts no recorded value. It refuses the snapshot whole at the first 
    hidden files (§3.4).
 4. **Claimed profile.** The claimed profile is an artifact leaf of kind `platform_profile`.
 5. **Store index.** The store index lists exactly the other leaves, with their sizes and types.
+6. **What the profile requires.** Each projection the claimed profile selects is a projection leaf.
+   The artifact leaves are themselves the `canonical_form` projection. Acceptance performs each
+   check the profile's `genesis_discharge.discharged_by` names:
+   - `integrity_recomputed_from_constituent_bytes` holds through checks 1 to 5.
+   - `composition_conformance_rules_pass`: a checker runs the composition rules again over every
+     artifact leaf, with the snapshot's own policy leaves as the closure.
+
+   Acceptance refuses a snapshot whose profile names a check it cannot perform. It reports the
+   items the profile lists as `pending`.
