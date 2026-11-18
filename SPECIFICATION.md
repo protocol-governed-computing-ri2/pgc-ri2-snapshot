@@ -89,7 +89,7 @@ The root is the snapshot's self-description (SN-5, SN-6). It is a mapping in can
 | `format` | `pgc-ri2-snapshot-v0` |
 | `claimed_profile` | The identity of the platform profile the snapshot claims |
 | `provenance` | `{proposal, baseline, proposed_by}`, from the proposal |
-| `leaves` | One `{type, name, digest}` per leaf, sorted by type, then name |
+| `leaves` | One `{type, name, digest}` per leaf, sorted by type, then name. An artifact's entry also holds its `kind` |
 | `integrity` | `{value: sha256_of_these_root_bytes, covers: [this_root, every_leaf_this_root_lists]}` |
 
 **The snapshot's identity is the digest of the root's bytes.** The root lists every leaf's digest,
@@ -109,14 +109,16 @@ artifact declares. That name is also the stem of the artifact's authored file:
 ```text
 <identity>/
   root.json                                 the root's bytes
-  artifacts/<namespace>/<NAME>.json         each artifact leaf, named by its identity
+  artifacts/<namespace>/<KIND>/<NAME>.json  each artifact leaf, by its kind and identity
   projections/<name>.json                   each projection leaf, named by its projection
   components/<namespace>/<NAME>.wasm        each component leaf, named by its identity
 ```
 
-For example, the leaf of `platform::PBPL_LOCAL_UNSIGNED_V0` is
-`artifacts/platform/PBPL_LOCAL_UNSIGNED_V0.json`. A namespace holds lowercase letters, digits and
-underscores, and a name holds capitals, digits and underscores, so no path can leave the folder.
+`<KIND>` is the artifact's kind in capitals, so the leaves of one kind sit together. For example,
+the leaf of `platform::PPCN_SNAPSHOT_V0`, a `platform_constitution`, is
+`artifacts/platform/PLATFORM_CONSTITUTION/PPCN_SNAPSHOT_V0.json`. A namespace and a kind hold
+lowercase letters, digits and underscores, and a name holds capitals, digits and underscores, so no
+path can leave the folder.
 
 **A file name proves nothing.** Acceptance reads each leaf at the path its listed name gives, and
 trusts only the digest it recomputes from the bytes.
@@ -131,7 +133,7 @@ Acceptance trusts no recorded value. It refuses the snapshot whole at the first 
 1. **Identity.** The digest of `root.json` equals the folder's name, and `root.json` is canonical.
 2. **Integrity.** Each listed leaf exists at the path its type and name give (§3.4), its digest
    equals its listed digest, and its bytes are canonical, except a component's. An artifact leaf
-   declares the identity it is listed under.
+   declares the identity and the kind it is listed under.
 3. **Totality.** The folder holds `root.json` and the listed leaves, and nothing else.
 4. **Claimed profile.** The claimed profile is an artifact leaf of kind `platform_profile`.
 5. **Store index.** The store index lists exactly the other leaves, with their sizes and types.

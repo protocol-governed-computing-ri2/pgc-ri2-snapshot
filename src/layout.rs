@@ -11,15 +11,22 @@ fn plain(s: &str, upper: bool) -> bool {
 }
 
 /// The path of a leaf, relative to the snapshot folder:
-/// `artifacts/<namespace>/<NAME>.json`, `projections/<name>.json` or `components/<namespace>/<NAME>.wasm`.
-pub fn leaf_path(leaf_type: &str, name: &str) -> Result<PathBuf, Refusal> {
-    let identity = |folder: &str, ext: &str| match name.split_once("::") {
-        Some((ns, n)) if plain(ns, false) && plain(n, true) => Ok(PathBuf::from(folder).join(ns).join(format!("{n}.{ext}"))),
+/// `artifacts/<namespace>/<KIND>/<NAME>.json`, `projections/<name>.json` or
+/// `components/<namespace>/<NAME>.wasm`. `<KIND>` is the artifact's kind in capitals.
+pub fn leaf_path(leaf_type: &str, name: &str, kind: Option<&str>) -> Result<PathBuf, Refusal> {
+    let identity = |folder: PathBuf, ext: &str| match name.split_once("::") {
+        Some((ns, n)) if plain(ns, false) && plain(n, true) => Ok(folder.join(ns).join(format!("{n}.{ext}"))),
         _ => Err(Refusal(format!("{name} is not an identity of the form <namespace>::<NAME>"))),
     };
     match leaf_type {
-        "artifact" => identity("artifacts", "json"),
-        "component" => identity("components", "wasm"),
+        "artifact" => match kind {
+            Some(k) if plain(k, false) => identity(PathBuf::from("artifacts"), "json").map(|p| {
+                let file = p.file_name().unwrap().to_owned();
+                p.parent().unwrap().join(k.to_ascii_uppercase()).join(file)
+            }),
+            _ => Err(Refusal(format!("artifact {name} needs a kind of lowercase letters and underscores"))),
+        },
+        "component" => identity(PathBuf::from("components"), "wasm"),
         "projection" if plain(name, false) => Ok(PathBuf::from("projections").join(format!("{name}.json"))),
         "projection" => Err(Refusal(format!("{name} is not a projection name"))),
         other => Err(Refusal(format!("{other} is not a leaf type"))),
@@ -32,9 +39,14 @@ mod tests {
 
     #[test]
     fn paths_follow_names() {
-        assert_eq!(leaf_path("artifact", "platform::PBPL_LOCAL_UNSIGNED_V0").unwrap(), PathBuf::from("artifacts/platform/PBPL_LOCAL_UNSIGNED_V0.json"));
-        assert_eq!(leaf_path("projection", "identity_index").unwrap(), PathBuf::from("projections/identity_index.json"));
-        assert!(leaf_path("artifact", "../x").is_err());
-        assert!(leaf_path("projection", "Kind/Index").is_err());
+        assert_eq!(
+            leaf_path("artifact", "platform::PPCN_SNAPSHOT_V0", Some("platform_constitution")).unwrap(),
+            PathBuf::from("artifacts/platform/PLATFORM_CONSTITUTION/PPCN_SNAPSHOT_V0.json")
+        );
+        assert_eq!(leaf_path("projection", "identity_index", None).unwrap(), PathBuf::from("projections/identity_index.json"));
+        assert!(leaf_path("artifact", "platform::PBPL_X_V0", None).is_err());
+        assert!(leaf_path("artifact", "../x", Some("placement")).is_err());
+        assert!(leaf_path("artifact", "platform::PBPL_X_V0", Some("../x")).is_err());
+        assert!(leaf_path("projection", "Kind/Index", None).is_err());
     }
 }
