@@ -18,7 +18,12 @@ fn has_two_readings(s: &str) -> bool {
         return true;
     }
     let body = s.strip_prefix(['+', '-']).unwrap_or(s);
-    if body.starts_with("0x") || body.starts_with("0o") || body.starts_with("0b") {
+    // A YAML reader takes a prefixed word as a number only when every character after the prefix
+    // is a digit of that base. A digest such as `0b5f…` stays a word.
+    let radix = |prefix: &str, digit: fn(char) -> bool| {
+        body.strip_prefix(prefix).is_some_and(|r| r.chars().any(digit) && r.chars().all(|c| digit(c) || c == '_'))
+    };
+    if radix("0x", |c| c.is_ascii_hexdigit()) || radix("0o", |c| ('0'..='7').contains(&c)) || radix("0b", |c| c == '0' || c == '1') {
         return true;
     }
     // A number written any way other than the plain integers the reader already reads.
@@ -275,10 +280,11 @@ mod tests {
 
     #[test]
     fn refuses_a_word_with_two_readings() {
-        for w in ["yes", "No", "on", "null", "~", "1.5", "0x1F", "+5", "007", "1e3", ".inf"] {
+        for w in ["yes", "No", "on", "null", "~", "1.5", "0x1F", "0b101", "0o17", "+5", "007", "1e3", ".inf"] {
             assert!(canonical(&Value::Str(w.into())).is_err(), "{w} should be refused");
         }
-        for w in ["none", "platform::PPNP_LOCAL_UNSIGNED_V0", "EX-12", "3b", "6a", "v1", "no_schema"] {
+        let digest = "0b5f68ac473281e2e89a41c394803a32789ec13e7eeb71816a12e46e77c5e37c";
+        for w in ["none", "platform::PPNP_LOCAL_UNSIGNED_V0", "EX-12", "3b", "6a", "v1", "no_schema", digest, "0xyz", "0b"] {
             assert!(canonical(&Value::Str(w.into())).is_ok(), "{w} should pass");
         }
     }

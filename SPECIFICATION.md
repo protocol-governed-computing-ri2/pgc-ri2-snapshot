@@ -40,7 +40,9 @@ The canonical form refuses a value that a reader could take two ways, instead of
 - **A word that some YAML reader takes as yes, no or nothing**, in any case: `yes`, `no`, `on`,
   `off`, `y`, `n`, `true`, `false`, `null` and `~`.
 - **A word that some reader takes as a number**: a decimal with a point, an exponent, a leading `+`,
-  a leading zero, `0x`, `0o` or `0b`, and `.inf` or `.nan`.
+  a leading zero, and `.inf` or `.nan`. A word that starts with `0x`, `0o` or `0b` counts only when
+  every character after the prefix is a digit of that base, or `_`. So `0b101` is refused, and a
+  digest such as `0b5f68…` stays a word.
 - **A whole number beyond ±(2^53 − 1)**, which some JSON readers do not keep exactly.
 
 ### 1.4 Reading canonical bytes
