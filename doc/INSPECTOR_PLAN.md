@@ -23,7 +23,7 @@ folder directly. It never asks a running platform, so the runtime stays thin.
 **The repository becomes a Cargo workspace of two crates, so a later split moves one folder.**
 
 ```
-pgc-ri2-snapshot/                 renamed from pgc-ri2-snapshot-format
+pgc-ri2-snapshot/                 formerly pgc-ri2-snapshot-format
   SPECIFICATION.md                the format, byte for byte (unchanged)
   doc/                            plans and the inspector's own specification
   crates/format/                  crate pgc-ri2-snapshot-format: canonical form, digest, layout,
@@ -55,9 +55,11 @@ and refuses the snapshot whole on any failure. It never falls back to another so
 
 **It answers only declared reads.** It finds the read operations among the snapshot's own artifact
 leaves, and answers a question only when a declaration asks it. It checks the inputs against the
-declaration's `inputs`, and its answer against the declaration's `answer`. It refuses a question no
-declaration covers, and one it cannot answer (IN-9). The code implements each kind of answer, keyed
-by the declaration's `answers` field. It holds no list of questions of its own.
+declaration's `inputs`, and its answer against the declaration's `answer`. It uses only the
+projections the declaration `reads`. It refuses a question no declaration covers, and one it cannot
+answer (IN-9). The code knows how to produce each answer field, such as `identities` or
+`governed_by`. Two reads share `answers: what_it_contains`, so the answer's fields, not `answers`,
+pick the code. It holds no list of questions of its own.
 
 | Read operation | Answers | Reads |
 |---|---|---|
@@ -68,7 +70,9 @@ by the declaration's `answers` field. It holds no list of questions of its own.
 | `PBRO_SNAPSHOT_SELF_V0` | What the snapshot holds and claims | The root |
 
 **Records come from the evidence folder.** A determination record sits beside the snapshot, not in
-it. The inspector reads a record only by its digest, and checks the digest before using it.
+it. The evidence folder has no index yet, so the inspector reads every record in the folder the
+caller names. It refuses the whole folder when a file is not named by its own digest. A record is
+about an identity when its determinative part names it.
 
 **The same question gives the same answer.** An answer depends only on the snapshot, the evidence
 folder and the question. So transformation can record each question it asked, by snapshot
@@ -99,13 +103,13 @@ cannot answer:
 | Page | Shows |
 |---|---|
 | The snapshot | Its identity, claimed profile, leaf counts, and the acceptance result |
-| The kinds map | The four lanes as columns, each kind as a box, and the references each kind's category may make, as arrows |
+| The kinds map | The lanes as columns, the categories as rows, and each kind as a box with its artifact count. A table beside it shows what each category may refer to |
 | A kind | Its contract's fields, and every artifact of that kind |
 | An artifact | Its envelope and declaration, with each identity in it as a link |
 | A constitution | Its rows: requirement, title, condition or gap, proof and reason |
 | The records about an identity | Each record's type, consequence, and what it governs |
 
-Each page also has a JSON form that returns the same answers. The server draws the kinds map as
+Adding `?json` to a page's address returns the answers the page used. The server draws the kinds map as
 inline SVG. The page needs no script library and loads nothing from the network.
 
 ## 6. Language and dependencies

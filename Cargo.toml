@@ -1,10 +1,5 @@
-[package]
-name = "pgc-ri2-snapshot-format"
-version = "0.1.0"
-edition = "2024"
-description = "RI-2 snapshot format: how artifacts become a snapshot, and how anyone checks one"
-publish = false
-
-[dependencies]
-# Declared need: every digest in RI-2 is SHA-256 over canonical bytes (SPECIFICATION.md §2).
-sha2 = "0.10"
+[workspace]
+# Two crates, so a later split moves one folder. The inspector depends on the format crate, and
+# the format crate depends on nothing in this workspace.
+members = ["crates/format", "crates/inspector"]
+resolver = "3"
