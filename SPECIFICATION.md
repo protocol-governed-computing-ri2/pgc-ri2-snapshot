@@ -91,9 +91,11 @@ and for inspection, and appears in no projection (SU-7):
 - **`addresses`**: one mapping per address, `{address, name, range}`, sorted by address. Each
   identity in force takes an address from 1, in sorted order, in the range `identity`. Each word
   the execution plan uses takes an address from 100001, in sorted order, in the range `word`.
-- **`execution_plan`**: a mapping `{operations, workflows}`, every name written as its address and
-  `0` for none (`platform::PPPJ_EXECUTION_PLAN_V0` gives its fields). Module digests stay as
-  written.
+- **`execution_plan`**: a mapping `{debug_log, operations, workflows}`, every name written as its
+  address and `0` for none (`platform::PPPJ_EXECUTION_PLAN_V0` gives its fields). `debug_log` names
+  the debug log in force and the lines it keeps. Each operation lists the actors its namespace
+  declares. Module digests stay as written. The runtime checks the plan's structure before it runs
+  anything, and refuses a plan that fails the check.
 
 ### 3.3 The root
 

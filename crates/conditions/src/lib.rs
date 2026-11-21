@@ -18,6 +18,12 @@ use std::rc::Rc;
 
 use pgc_ri2_snapshot_format::Value;
 
+/// The evaluator's identity, as one word: the SHA-256 of this file's source. A record lists it
+/// among its environment readings, so a checker can tell which evaluator judged a rule.
+pub fn evaluator() -> String {
+    format!("evaluator_sha256_{}", pgc_ri2_snapshot_format::digest(include_bytes!("lib.rs")))
+}
+
 /// Whether `s` reads as an identity, `<namespace>::<NAME>`.
 pub fn is_identity(s: &str) -> bool {
     match s.split_once("::") {
