@@ -63,10 +63,10 @@ fn write_str(s: &str, out: &mut String) {
     out.push('"');
 }
 
-fn write(v: &Value, path: &str, out: &mut String) -> Result<(), Refusal> {
+fn write(v: &Value, path: &str, guard: bool, out: &mut String) -> Result<(), Refusal> {
     match v {
         Value::Str(s) => {
-            if has_two_readings(s) {
+            if guard && has_two_readings(s) {
                 return Err(Refusal(format!("{path}: {s:?} has more than one reading")));
             }
             write_str(s, out);
@@ -84,7 +84,7 @@ fn write(v: &Value, path: &str, out: &mut String) -> Result<(), Refusal> {
                 if n > 0 {
                     out.push(',');
                 }
-                write(x, &format!("{path}[{n}]"), out)?;
+                write(x, &format!("{path}[{n}]"), guard, out)?;
             }
             out.push(']');
         }
@@ -99,7 +99,7 @@ fn write(v: &Value, path: &str, out: &mut String) -> Result<(), Refusal> {
                 }
                 write_str(k, out);
                 out.push(':');
-                write(x, &format!("{path}.{k}"), out)?;
+                write(x, &format!("{path}.{k}"), guard, out)?;
             }
             out.push('}');
         }
@@ -110,7 +110,16 @@ fn write(v: &Value, path: &str, out: &mut String) -> Result<(), Refusal> {
 /// The canonical form of a value: its one byte form (SPECIFICATION.md §1).
 pub fn canonical(v: &Value) -> Result<Vec<u8>, Refusal> {
     let mut out = String::new();
-    write(v, "$", &mut out)?;
+    write(v, "$", true, &mut out)?;
+    Ok(out.into_bytes())
+}
+
+/// The canonical form of a value that never passed through YAML, such as a request or a reply at
+/// run time: the same bytes, without the words of §1.3 that YAML reads two ways. Text such as
+/// `007` has one reading in JSON. Whole numbers keep their limit (SPECIFICATION.md §1.5).
+pub fn canonical_value(v: &Value) -> Result<Vec<u8>, Refusal> {
+    let mut out = String::new();
+    write(v, "$", false, &mut out)?;
     Ok(out.into_bytes())
 }
 

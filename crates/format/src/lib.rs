@@ -8,6 +8,6 @@ pub mod layout;
 pub mod value;
 
 pub use accept::FORMAT;
-pub use canonical::{canonical, digest, from_canonical, Refusal};
+pub use canonical::{canonical, canonical_value, digest, from_canonical, Refusal};
 pub use layout::leaf_path;
 pub use value::{Map, Value};

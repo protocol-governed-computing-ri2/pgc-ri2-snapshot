@@ -50,6 +50,12 @@ The canonical form refuses a value that a reader could take two ways, instead of
 A reader parses the bytes, writes the value again in canonical form, and refuses the bytes unless
 the two are identical. So no reader accepts two byte forms of one value.
 
+### 1.5 Values at run time
+
+A request or a reply at run time never passes through YAML, so its text has one reading. Its
+canonical form writes the same bytes as §1.2, and refuses only a whole number beyond ±(2^53 − 1).
+Every leaf and the root keep the refusals of §1.3.
+
 ## 2. The digest
 
 A digest is the SHA-256 of some bytes, written as 64 lowercase hex characters. The digest of an
