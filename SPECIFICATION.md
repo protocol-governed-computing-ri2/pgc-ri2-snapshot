@@ -88,6 +88,12 @@ and for inspection, and appears in no projection (SU-7):
   `identities` lists the admitted artifacts of that kind, sorted.
 - **`store_index`**: one mapping per leaf digest, `{digest, size, leaf_type}`, sorted by digest. It
   lists every other leaf, and never itself.
+- **`addresses`**: one mapping per address, `{address, name, range}`, sorted by address. Each
+  identity in force takes an address from 1, in sorted order, in the range `identity`. Each word
+  the execution plan uses takes an address from 100001, in sorted order, in the range `word`.
+- **`execution_plan`**: a mapping `{operations, workflows}`, every name written as its address and
+  `0` for none (`platform::PPPJ_EXECUTION_PLAN_V0` gives its fields). Module digests stay as
+  written.
 
 ### 3.3 The root
 
