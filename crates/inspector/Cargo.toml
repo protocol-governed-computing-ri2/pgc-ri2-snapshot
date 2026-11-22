@@ -1,0 +1,14 @@
+[package]
+name = "pgc-ri2-snapshot-inspector"
+version = "0.1.0"
+edition = "2024"
+description = "RI-2 snapshot inspector: answers the declared reads over a sealed snapshot, on the command line and in a local web page"
+publish = false
+
+[[bin]]
+name = "inspect"
+path = "src/main.rs"
+
+[dependencies]
+# Declared need: the canonical form, the digest, the layout and acceptance checks 1 to 5.
+pgc-ri2-snapshot-format = { path = "../format" }

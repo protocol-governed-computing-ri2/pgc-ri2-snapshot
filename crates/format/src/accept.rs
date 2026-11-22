@@ -1,0 +1,172 @@
+//! Acceptance checks 1 to 5 (SPECIFICATION.md §4), and reading a checked snapshot back.
+//!
+//! These checks need the format alone: identity, integrity, totality, the claimed profile and the
+//! store index. Check 6 runs the composition rules again, so it lives with the rule evaluator in
+//! construction. Every reader of a snapshot runs these checks before it trusts a leaf.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use crate::{digest, from_canonical, leaf_path, Value};
+
+/// The format a root declares. Construction writes it, and acceptance requires it.
+pub const FORMAT: &str = "pgc-ri2-snapshot-v0";
+
+/// What checks 1 to 5 established about a snapshot.
+pub struct Checked {
+    /// The snapshot's identity: the digest of its root's bytes.
+    pub identity: String,
+    pub root: Value,
+    /// The claimed profile's identity.
+    pub claimed: String,
+    /// The claimed profile's leaf.
+    pub profile: Value,
+    /// The names of the projection leaves.
+    pub projections: Vec<String>,
+    /// How many leaves the root lists.
+    pub leaves: usize,
+}
+
+/// One leaf, read from disk and checked against the digest the root lists for it.
+pub struct Leaf {
+    pub name: String,
+    pub leaf_type: String,
+    /// The artifact's kind, for an artifact leaf.
+    pub kind: Option<String>,
+    pub path: PathBuf,
+    pub digest: String,
+    pub bytes: Vec<u8>,
+}
+
+fn root_of(dir: &Path) -> Result<(String, Value), String> {
+    let root_bytes = std::fs::read(dir.join("root.json")).map_err(|e| format!("root.json: {e}"))?;
+    let id = digest(&root_bytes);
+    let root = from_canonical(&root_bytes).map_err(|r| format!("root.json: {}", r.0))?;
+    Ok((id, root))
+}
+
+/// Read one listed leaf and check its digest against the root.
+fn read_listed(dir: &Path, l: &Value) -> Result<Leaf, String> {
+    let d = l.get("digest").and_then(Value::as_str).ok_or("integrity: a leaf without a digest")?;
+    let name = l.get("name").and_then(Value::as_str).unwrap_or("");
+    let leaf_type = l.get("type").and_then(Value::as_str).unwrap_or("");
+    let kind = l.get("kind").and_then(Value::as_str);
+    let path = leaf_path(leaf_type, name, kind).map_err(|r| format!("integrity: {}", r.0))?;
+    let bytes = std::fs::read(dir.join(&path)).map_err(|e| format!("integrity: leaf {name} ({}): {e}", path.display()))?;
+    if digest(&bytes) != d {
+        return Err(format!("integrity: leaf {name} has digest {}, the root lists {d}", digest(&bytes)));
+    }
+    Ok(Leaf { name: name.into(), leaf_type: leaf_type.into(), kind: kind.map(String::from), path, digest: d.into(), bytes })
+}
+
+/// Run acceptance checks 1 to 5. Refuse the snapshot whole at the first failure (SN-9).
+pub fn check(dir: &Path) -> Result<Checked, String> {
+    let (id, root) = root_of(dir)?;
+    let named = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if named != id {
+        return Err(format!("identity: the folder is named {named}, the root's digest is {id}"));
+    }
+    if root.get("format").and_then(Value::as_str) != Some(FORMAT) {
+        return Err(format!("root.json does not declare format {FORMAT}"));
+    }
+    let listed = root.get("leaves").map(Value::list).unwrap_or(&[]);
+    let claimed = root.get("claimed_profile").and_then(Value::as_str).unwrap_or("").to_string();
+    let mut profile: Option<Value> = None;
+    let mut projections = Vec::new();
+    let mut sizes: BTreeMap<String, (i64, String)> = BTreeMap::new();
+    let mut store_index: Option<Vec<u8>> = None;
+    let mut expected: Vec<PathBuf> = vec!["root.json".into()];
+    for l in listed {
+        let leaf = read_listed(dir, l)?;
+        expected.push(leaf.path.clone());
+        if leaf.leaf_type == "component" {
+            sizes.insert(leaf.digest.clone(), (leaf.bytes.len() as i64, leaf.leaf_type.clone()));
+            continue;
+        }
+        let value = from_canonical(&leaf.bytes).map_err(|r| format!("integrity: leaf {}: {}", leaf.name, r.0))?;
+        if leaf.leaf_type == "artifact" {
+            if value.at(&["envelope", "identity"]).and_then(Value::as_str) != Some(leaf.name.as_str()) {
+                return Err(format!("integrity: leaf {} declares another identity", leaf.name));
+            }
+            if value.at(&["envelope", "kind"]).and_then(Value::as_str) != leaf.kind.as_deref() {
+                return Err(format!("integrity: leaf {} declares another kind than the root lists", leaf.name));
+            }
+            if leaf.name == claimed && leaf.kind.as_deref() == Some("platform_profile") {
+                profile = Some(value);
+            }
+        }
+        if leaf.leaf_type == "projection" {
+            projections.push(leaf.name.clone());
+        }
+        if leaf.name == "store_index" && leaf.leaf_type == "projection" {
+            store_index = Some(leaf.bytes);
+        } else {
+            sizes.insert(leaf.digest, (leaf.bytes.len() as i64, leaf.leaf_type));
+        }
+    }
+    let mut present = Vec::new();
+    files_under(dir, dir, &mut present).map_err(|e| e.to_string())?;
+    present.sort();
+    expected.sort();
+    if present != expected {
+        let extra: Vec<String> = present.iter().filter(|p| !expected.contains(p)).map(|p| p.display().to_string()).collect();
+        return Err(format!("totality: the folder holds files the root does not list: {}", extra.join(", ")));
+    }
+    let Some(profile) = profile else {
+        return Err(format!("claimed profile: {claimed} is not a platform profile leaf of this snapshot"));
+    };
+    if let Some(si) = store_index {
+        let entries = from_canonical(&si).map_err(|r| r.0)?;
+        let recorded: BTreeMap<String, (i64, String)> = entries.list().iter().map(|e| (
+            e.get("digest").and_then(Value::as_str).unwrap_or("").to_string(),
+            (match e.get("size") { Some(Value::Int(n)) => *n, _ => -1 }, e.get("leaf_type").and_then(Value::as_str).unwrap_or("").to_string()),
+        )).collect();
+        if recorded != sizes {
+            return Err("integrity: the store index disagrees with the leaves".into());
+        }
+    }
+    Ok(Checked { identity: id, leaves: listed.len(), root, claimed, profile, projections })
+}
+
+/// Every artifact a snapshot holds, by identity, in the order its root lists them. Each leaf's digest
+/// is checked against the root.
+pub fn artifacts(dir: &Path) -> Result<Vec<(String, Value)>, String> {
+    let (_, root) = root_of(dir)?;
+    let mut out = Vec::new();
+    for l in root.get("leaves").map(Value::list).unwrap_or(&[]) {
+        if l.get("type").and_then(Value::as_str) != Some("artifact") {
+            continue;
+        }
+        let leaf = read_listed(dir, l)?;
+        let value = from_canonical(&leaf.bytes).map_err(|r| format!("{}: {}", leaf.name, r.0))?;
+        out.push((leaf.name, value));
+    }
+    Ok(out)
+}
+
+/// One leaf of a snapshot, found by its name, with its digest checked against the root.
+pub fn leaf(dir: &Path, name: &str) -> Result<Leaf, String> {
+    let (_, root) = root_of(dir)?;
+    let listed = root.get("leaves").map(Value::list).unwrap_or(&[]).iter()
+        .find(|l| l.get("name").and_then(Value::as_str) == Some(name))
+        .ok_or_else(|| format!("the snapshot lists no leaf named {name}"))?;
+    read_listed(dir, listed)
+}
+
+/// Every file under `dir`, as a path relative to `root`. Hidden files, whose names start with `.`,
+/// are left out: they hold what an operating system or an editor keeps, and no leaf path starts
+/// with `.` (SPECIFICATION.md §3.4).
+fn files_under(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for e in std::fs::read_dir(dir)? {
+        let path = e?.path();
+        if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.')) {
+            continue;
+        }
+        if path.is_dir() {
+            files_under(root, &path, out)?;
+        } else {
+            out.push(path.strip_prefix(root).unwrap().to_path_buf());
+        }
+    }
+    Ok(())
+}

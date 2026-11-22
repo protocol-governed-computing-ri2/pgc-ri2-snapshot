@@ -1,0 +1,170 @@
+# The RI-2 snapshot format
+
+This document fixes, byte for byte, how RI-2 turns admitted artifacts into a snapshot and how anyone
+checks one: the canonical form of each artifact, the digest that names it, the snapshot's layout,
+and acceptance. A checker written in any language can reproduce each one from this document alone.
+`src/` implements them.
+
+## 1. The canonical form
+
+The canonical form is the one byte form of a value. Every digest in RI-2 is computed over it, so the
+same meaning always gives the same digest. `platform::PPPJ_CANONICAL_FORM_V0` governs it.
+
+### 1.1 Values
+
+A value is one of five things:
+
+| Value | Written as |
+|---|---|
+| A word or phrase | A JSON string |
+| A whole number | A JSON number with no sign for zero, no leading zeros, no fraction and no exponent |
+| Yes or no | `true` or `false` |
+| A list | A JSON array, items in their written order |
+| A mapping | A JSON object, keys sorted |
+
+### 1.2 Bytes
+
+The canonical form follows RFC 8785 (JSON Canonicalization Scheme), restricted to the values above:
+
+- **No whitespace** appears between tokens.
+- **Object keys sort by their UTF-16 code units**, and no key appears twice.
+- **A string escapes** `"` as `\"`, `\` as `\\`, and the control characters U+0008, U+000C, U+000A,
+  U+000D and U+0009 as `\b`, `\f`, `\n`, `\r` and `\t`. Every other control character below U+0020
+  is written `\u00xx` with lowercase hex. Every other character is written as itself.
+- **The result is UTF-8.**
+
+### 1.3 Values the canonical form refuses
+
+The canonical form refuses a value that a reader could take two ways, instead of choosing one:
+
+- **A word that some YAML reader takes as yes, no or nothing**, in any case: `yes`, `no`, `on`,
+  `off`, `y`, `n`, `true`, `false`, `null` and `~`.
+- **A word that some reader takes as a number**: a decimal with a point, an exponent, a leading `+`,
+  a leading zero, and `.inf` or `.nan`. A word that starts with `0x`, `0o` or `0b` counts only when
+  every character after the prefix is a digit of that base, or `_`. So `0b101` is refused, and a
+  digest such as `0b5f68…` stays a word.
+- **A whole number beyond ±(2^53 − 1)**, which some JSON readers do not keep exactly.
+
+### 1.4 Reading canonical bytes
+
+A reader parses the bytes, writes the value again in canonical form, and refuses the bytes unless
+the two are identical. So no reader accepts two byte forms of one value.
+
+### 1.5 Values at run time
+
+A request or a reply at run time never passes through YAML, so its text has one reading. Its
+canonical form writes the same bytes as §1.2, and refuses only a whole number beyond ±(2^53 − 1).
+Every leaf and the root keep the refusals of §1.3.
+
+## 2. The digest
+
+A digest is the SHA-256 of some bytes, written as 64 lowercase hex characters. The digest of an
+artifact is the digest of its machine block's canonical form. The block holds exactly `envelope`
+and `declaration`, so prose, comments, formatting, file names and folders change no digest.
+
+## 3. The snapshot
+
+A snapshot is a two-level Merkle tree: a root over leaves.
+
+### 3.1 Leaves
+
+| Leaf type | Name | Bytes |
+|---|---|---|
+| `artifact` | The artifact's identity | The canonical form of its machine block |
+| `projection` | The projection's name, such as `identity_index` | The canonical form of the projection |
+| `component` | The component's identity | The component's bytes, as built |
+
+The `canonical_form` projection adds no leaf: the artifact leaves are the canonical forms.
+
+### 3.2 Projections
+
+Each projection is a list in canonical form. A superseded artifact stays a leaf, for the record
+and for inspection, and appears in no projection (SU-7):
+
+- **`identity_index`**: one mapping per admitted artifact, `{identity, kind, canonical_form_digest}`,
+  sorted by identity.
+- **`kind_index`**: one mapping per kind the vocabulary lists, `{kind, code, lane, contract,
+  identities}`, sorted by kind. `contract` is the registry's entry, which may be `pending`.
+  `identities` lists the admitted artifacts of that kind, sorted.
+- **`store_index`**: one mapping per leaf digest, `{digest, size, leaf_type}`, sorted by digest. It
+  lists every other leaf, and never itself.
+- **`addresses`**: one mapping per address, `{address, name, range}`, sorted by address. Each
+  identity in force takes an address from 1, in sorted order, in the range `identity`. Each word
+  the execution plan uses takes an address from 100001, in sorted order, in the range `word`.
+- **`execution_plan`**: a mapping `{debug_log, operations, workflows}`, every name written as its
+  address and `0` for none (`platform::PPPJ_EXECUTION_PLAN_V0` gives its fields). `debug_log` names
+  the debug log in force and the lines it keeps. Each operation lists the actors its namespace
+  declares. Module digests stay as written. The runtime checks the plan's structure before it runs
+  anything, and refuses a plan that fails the check.
+
+### 3.3 The root
+
+The root is the snapshot's self-description (SN-5, SN-6). It is a mapping in canonical form:
+
+| Key | Holds |
+|---|---|
+| `format` | `pgc-ri2-snapshot-v0` |
+| `claimed_profile` | The identity of the platform profile the snapshot claims |
+| `provenance` | `{proposal, baseline, proposed_by}`, from the proposal. `baseline` is the identity of the snapshot the proposal changed, or `none` at genesis |
+| `leaves` | One `{type, name, digest}` per leaf, sorted by type, then name. An artifact's entry also holds its `kind`, and a superseded artifact's entry holds `superseded_by`: the identity of its successor |
+| `integrity` | `{value: sha256_of_these_root_bytes, covers: [this_root, every_leaf_this_root_lists]}` |
+
+**The snapshot's identity is the digest of the root's bytes.** The root lists every leaf's digest,
+so the identity covers every constituent, the self-description included. The root names what its
+identity covers and never holds the identity itself (SN-14). Provenance names the proposal, not the
+digest of its file, so editing prose changes no snapshot identity.
+
+### 3.4 On disk
+
+A sealed snapshot is a folder named by its identity. In the RI-2 workspace, construction writes it
+to `snapshots/` at the workspace's top, outside every repository. Nobody commits or edits it:
+anyone can rebuild it from the proposal and the lanes, and get the same identity.
+
+**Each leaf's file is named after the leaf's name**, so a person finds a leaf by the identity its
+artifact declares. That name is also the stem of the artifact's authored file:
+
+```text
+<identity>/
+  root.json                                 the root's bytes
+  artifacts/<namespace>/<KIND>/<NAME>.json  each artifact leaf, by its kind and identity
+  projections/<name>.json                   each projection leaf, named by its projection
+  components/<namespace>/<NAME>.wasm        each component leaf, named by its identity
+```
+
+`<KIND>` is the artifact's kind in capitals, so the leaves of one kind sit together. For example,
+the leaf of `platform::PPCN_SNAPSHOT_V0`, a `platform_constitution`, is
+`artifacts/platform/PLATFORM_CONSTITUTION/PPCN_SNAPSHOT_V0.json`. A namespace and a kind hold
+lowercase letters, digits and underscores, and a name holds capitals, digits and underscores, so no
+path can leave the folder.
+
+**A file name proves nothing.** Acceptance reads each leaf at the path its listed name gives, and
+trusts only the digest it recomputes from the bytes.
+
+**Hidden files are not part of a snapshot.** A file or folder whose name starts with `.` holds what
+an operating system or an editor keeps, such as `.DS_Store`. No leaf path starts with `.`, and
+nothing reads a file the root does not list, so acceptance passes over hidden files.
+
+Sealing writes the folder under a temporary name and renames it when complete, so a failed seal
+leaves nothing behind.
+
+## 4. Acceptance
+
+Acceptance trusts no recorded value. It refuses the snapshot whole at the first failure (SN-9):
+
+1. **Identity.** The digest of `root.json` equals the folder's name, and `root.json` is canonical.
+2. **Integrity.** Each listed leaf exists at the path its type and name give (§3.4), its digest
+   equals its listed digest, and its bytes are canonical, except a component's. An artifact leaf
+   declares the identity and the kind it is listed under.
+3. **Totality.** The folder holds `root.json` and the listed leaves, and nothing else apart from
+   hidden files (§3.4).
+4. **Claimed profile.** The claimed profile is an artifact leaf of kind `platform_profile`.
+5. **Store index.** The store index lists exactly the other leaves, with their sizes and types.
+6. **What the profile requires.** Each projection the claimed profile selects is a projection leaf.
+   The artifact leaves are themselves the `canonical_form` projection. Acceptance performs each
+   check the profile's `genesis_discharge.discharged_by` names:
+   - `integrity_recomputed_from_constituent_bytes` holds through checks 1 to 5.
+   - `composition_conformance_rules_pass`: a checker runs the composition rules again over every
+     artifact leaf, with the snapshot's own policy leaves as the closure.
+
+   Acceptance refuses a snapshot whose profile names a check it cannot perform. It reports the
+   items the profile lists as `pending`.

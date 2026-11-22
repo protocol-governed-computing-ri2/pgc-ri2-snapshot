@@ -1,0 +1,10 @@
+[package]
+name = "pgc-ri2-snapshot-format"
+version = "0.1.0"
+edition = "2024"
+description = "RI-2 snapshot format: how artifacts become a snapshot, and how anyone checks one"
+publish = false
+
+[dependencies]
+# Declared need: every digest in RI-2 is SHA-256 over canonical bytes (SPECIFICATION.md §2).
+sha2 = "0.10"

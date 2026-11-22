@@ -1,0 +1,10 @@
+[package]
+name = "pgc-ri2-conditions"
+version = "0.1.0"
+edition = "2024"
+description = "RI-2 condition language: the CEL subset every rule is written in, shared by construction and the runtime"
+publish = false
+
+[dependencies]
+# Declared need: the condition language reads artifacts in the format's value model.
+pgc-ri2-snapshot-format = { path = "../format" }

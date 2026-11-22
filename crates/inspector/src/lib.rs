@@ -1,0 +1,356 @@
+//! The snapshot inspector: answers the reads a sealed snapshot declares.
+//!
+//! The inspector opens a snapshot only after acceptance checks 1 to 5 pass (SPECIFICATION.md §4).
+//! It answers a question only when one of the snapshot's own `read_operation` artifacts declares it.
+//! It checks the inputs against the declaration's `inputs`, uses only the projections the
+//! declaration `reads`, and checks its answer against the declaration's `answer`. It refuses a
+//! question no declaration covers, and one it cannot answer (IN-9). It never falls back to another
+//! source (IN-10).
+//!
+//! The code knows how to produce each answer field, such as `identities` or `governed_by`. It holds
+//! no list of questions: the snapshot's declarations are the questions.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use pgc_ri2_snapshot_format::{accept, canonical, digest, from_canonical, Map, Value};
+
+/// The inputs of one question, by name.
+pub type Inputs = BTreeMap<String, String>;
+
+/// A sealed snapshot that passed acceptance checks 1 to 5, held in memory for reading.
+pub struct Snapshot {
+    pub identity: String,
+    pub claimed: String,
+    pub leaves: usize,
+    artifacts: BTreeMap<String, Value>,
+    order: Vec<String>,
+    projections: BTreeMap<String, Value>,
+    evidence: Option<PathBuf>,
+}
+
+fn s(x: &str) -> Value {
+    Value::Str(x.to_string())
+}
+
+pub fn map(pairs: Vec<(&str, Value)>) -> Value {
+    Value::Map(Map(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
+}
+
+fn is_digest(x: &str) -> bool {
+    x.len() == 64 && x.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+}
+
+fn is_name(x: &str) -> bool {
+    match x.split_once("::") {
+        Some((ns, n)) => {
+            !ns.is_empty() && ns.chars().all(|c| c == '_' || c.is_ascii_lowercase())
+                && !n.is_empty() && n.chars().all(|c| c == '_' || c.is_ascii_digit() || c.is_ascii_uppercase())
+        }
+        None => false,
+    }
+}
+
+/// An identity names an artifact (`namespace::NAME`) or, by its digest, a snapshot or a proposal.
+fn is_identity(x: &str) -> bool {
+    is_name(x) || is_digest(x)
+}
+
+fn is_word(x: &str) -> bool {
+    !x.is_empty() && x.chars().all(|c| c == '_' || c.is_ascii_digit() || c.is_ascii_lowercase())
+}
+
+fn required(def: &Value) -> bool {
+    matches!(def.get("required"), Some(Value::Bool(true))) || def.str_at(&["required"]) == Some("true")
+}
+
+/// Whether a value fits a declared shape: `holds` with its `of` and `fields`.
+fn fits(v: &Value, def: &Value) -> bool {
+    fits_holds(v, def.str_at(&["holds"]).unwrap_or(""), def)
+}
+
+fn fits_holds(v: &Value, holds: &str, def: &Value) -> bool {
+    match holds {
+        "identity" => v.as_str().is_some_and(is_identity),
+        "kind" | "word" => v.as_str().is_some_and(is_word),
+        "digest" => v.as_str().is_some_and(is_digest),
+        "list" => {
+            let of = def.str_at(&["of"]).unwrap_or("");
+            v.as_list().is_some_and(|l| l.iter().all(|x| fits_holds(x, of, def)))
+        }
+        "mapping" | "kind_declaration" => match (v.as_map(), def.get("fields")) {
+            (Some(m), Some(fields)) => fits_fields(m, fields.map()),
+            (Some(_), None) => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn fits_fields(m: &Map, fields: &Map) -> bool {
+    fields.0.iter().all(|(k, def)| match m.get(k) {
+        Some(v) => fits(v, def),
+        None => !required(def),
+    }) && m.keys().all(|k| fields.contains(k))
+}
+
+/// Every string value inside a value.
+fn strings<'a>(v: &'a Value, out: &mut Vec<&'a str>) {
+    match v {
+        Value::Str(x) => out.push(x),
+        Value::List(l) => l.iter().for_each(|x| strings(x, out)),
+        Value::Map(m) => m.0.iter().for_each(|(_, x)| strings(x, out)),
+        _ => {}
+    }
+}
+
+/// Whether a record's determinative content names an identity: as a value, as the artifact of a
+/// violation (`<artifact>#…`), as the baseline of a change (`…@<baseline>`), or as the snapshot a
+/// determination sealed (`sealed:<identity>`).
+fn mentions(v: &Value, id: &str) -> bool {
+    let mut all = Vec::new();
+    strings(v, &mut all);
+    all.into_iter().any(|x| {
+        x == id || x.starts_with(&format!("{id}#")) || x.ends_with(&format!("@{id}")) || x == format!("sealed:{id}")
+    })
+}
+
+impl Snapshot {
+    /// Open a snapshot: run acceptance checks 1 to 5, then read every artifact and projection leaf.
+    /// `evidence` is the folder of determination records that sits beside the snapshot.
+    pub fn open(dir: &Path, evidence: Option<&Path>) -> Result<Self, String> {
+        let c = accept::check(dir)?;
+        let mut artifacts = BTreeMap::new();
+        let mut order = Vec::new();
+        for (id, v) in accept::artifacts(dir)? {
+            order.push(id.clone());
+            artifacts.insert(id, v);
+        }
+        let mut projections = BTreeMap::new();
+        for name in &c.projections {
+            let leaf = accept::leaf(dir, name)?;
+            let v = from_canonical(&leaf.bytes).map_err(|r| format!("projection {name}: {}", r.0))?;
+            projections.insert(name.clone(), v);
+        }
+        Ok(Snapshot { identity: c.identity, claimed: c.claimed, leaves: c.leaves, artifacts, order, projections, evidence: evidence.map(Path::to_path_buf) })
+    }
+
+    /// Every read the snapshot declares, by identity, with its declaration.
+    pub fn reads(&self) -> Vec<(&str, &Value)> {
+        self.order.iter()
+            .map(|id| (id.as_str(), &self.artifacts[id]))
+            .filter(|(_, a)| a.str_at(&["envelope", "kind"]) == Some("read_operation"))
+            .filter_map(|(id, a)| a.get("declaration").map(|d| (id, d)))
+            .collect()
+    }
+
+    /// The one declared read whose answer holds exactly these fields.
+    pub fn read_answering(&self, fields: &[&str]) -> Result<String, String> {
+        let want: BTreeSet<&str> = fields.iter().copied().collect();
+        let found: Vec<&str> = self.reads().into_iter()
+            .filter(|(_, d)| d.get("answer").is_some_and(|a| a.map().keys().collect::<BTreeSet<_>>() == want))
+            .map(|(id, _)| id)
+            .collect();
+        match found.as_slice() {
+            [one] => Ok(one.to_string()),
+            [] => Err(format!("the snapshot declares no read that answers {}", fields.join(", "))),
+            many => Err(format!("more than one declared read answers {}: {}", fields.join(", "), many.join(", "))),
+        }
+    }
+
+    fn index_row(&self, id: &str) -> Option<&Value> {
+        self.projections.get("identity_index")?.list().iter().find(|r| r.str_at(&["identity"]) == Some(id))
+    }
+
+    /// Answer one declared read.
+    pub fn answer(&self, read: &str, inputs: &Inputs) -> Result<Value, String> {
+        let d = self.reads().into_iter().find(|(id, _)| *id == read).map(|(_, d)| d)
+            .ok_or_else(|| format!("the snapshot declares no read {read}"))?;
+        let declared_inputs = d.get("inputs").map(Value::map).cloned().unwrap_or_default();
+        for (k, def) in &declared_inputs.0 {
+            if required(def) && !inputs.contains_key(k) {
+                return Err(format!("{read} needs the input {k}"));
+            }
+        }
+        for (k, v) in inputs {
+            let def = declared_inputs.get(k).ok_or_else(|| format!("{read} declares no input {k}"))?;
+            if !fits(&s(v), def) {
+                return Err(format!("{read}: {k}={v} does not fit what the input holds"));
+            }
+        }
+        let projection_of = |contract: &str| self.artifacts.get(contract).and_then(|a| a.str_at(&["declaration", "projection"]));
+        let declared: BTreeSet<&str> = d.get("reads").map(|r| r.strs()).unwrap_or_default().into_iter().filter_map(projection_of).collect();
+        let need = |p: &str| -> Result<(), String> {
+            if !declared.contains(p) {
+                return Err(format!("{read} does not declare that it reads the {p} projection"));
+            }
+            if p != "canonical_form" && !self.projections.contains_key(p) {
+                return Err(format!("the snapshot holds no {p} projection"));
+            }
+            Ok(())
+        };
+        let input = |k: &str| inputs.get(k).map(String::as_str).ok_or_else(|| format!("{read} needs the input {k}"));
+        let known = |id: &str| self.index_row(id).ok_or_else(|| format!("the identity index lists no {id}"));
+        let answer_def = d.get("answer").map(Value::map).cloned().unwrap_or_default();
+        let mut out = Map::default();
+        for (field, _) in &answer_def.0 {
+            let value = match field.as_str() {
+                "identities" => {
+                    need("kind_index")?;
+                    let k = input("kind")?;
+                    let row = self.projections["kind_index"].list().iter().find(|r| r.str_at(&["kind"]) == Some(k))
+                        .ok_or_else(|| format!("the kind index lists no kind {k}"))?;
+                    row.get("identities").cloned().unwrap_or(Value::List(vec![]))
+                }
+                "kind" => {
+                    need("identity_index")?;
+                    known(input("identity")?)?.get("kind").cloned().ok_or("the identity index row names no kind")?
+                }
+                "declaration" => {
+                    need("canonical_form")?;
+                    let id = input("identity")?;
+                    known(id)?;
+                    self.artifacts[id].get("declaration").cloned().unwrap_or(Value::Map(Map::default()))
+                }
+                "governed_by" => {
+                    need("canonical_form")?;
+                    let id = input("identity")?;
+                    known(id)?;
+                    let follows = d.at(&["class", "follows"]).map(|f| f.strs()).unwrap_or_default();
+                    if follows.is_empty() {
+                        return Err(format!("{read} names no field to follow"));
+                    }
+                    Value::List(self.follow(id, &follows).into_iter().map(|x| s(&x)).collect())
+                }
+                "records" => {
+                    need("identity_index")?;
+                    let id = input("identity")?;
+                    known(id)?;
+                    if d.get("evidence") != Some(&Value::Bool(true)) && d.str_at(&["evidence"]) != Some("true") {
+                        return Err(format!("{read} does not declare that it reads evidence"));
+                    }
+                    Value::List(self.records_about(id)?)
+                }
+                "snapshot" => s(&self.identity),
+                "claimed_profile" => s(&self.claimed),
+                "constituents" => {
+                    need("store_index")?;
+                    Value::List(self.projections["store_index"].list().iter().filter_map(|r| r.get("digest").cloned()).collect())
+                }
+                other => return Err(format!("this inspector cannot produce the answer field {other}")),
+            };
+            out.insert(field.clone(), value);
+        }
+        let answer = Value::Map(out);
+        let Value::Map(m) = &answer else { unreachable!() };
+        if !fits_fields(m, &answer_def) {
+            return Err(format!("fault: the answer to {read} does not fit its declared answer"));
+        }
+        Ok(answer)
+    }
+
+    /// Every identity reached from `id` through the named fields, in the order first reached. A
+    /// field is read from the envelope's governance and from the declaration.
+    fn follow(&self, id: &str, fields: &[&str]) -> Vec<String> {
+        let mut reached: Vec<String> = Vec::new();
+        let mut queue = vec![id.to_string()];
+        while !queue.is_empty() {
+            let x = queue.remove(0);
+            let Some(a) = self.artifacts.get(&x) else { continue };
+            for f in fields {
+                let mut found = Vec::new();
+                if *f == "references" {
+                    if let Some(d) = a.get("declaration") {
+                        strings(d, &mut found);
+                    }
+                } else {
+                    for at in [a.at(&["envelope", "governance", f]), a.at(&["declaration", f])].into_iter().flatten() {
+                        strings(at, &mut found);
+                    }
+                }
+                for y in found {
+                    if y != id && self.artifacts.contains_key(y) && !reached.iter().any(|r| r == y) {
+                        reached.push(y.to_string());
+                        queue.push(y.to_string());
+                    }
+                }
+            }
+        }
+        reached
+    }
+
+    /// The records in the evidence folder whose determinative content names `id`. Each record file
+    /// must be named by its own digest, or the inspector refuses the folder.
+    fn records_about(&self, id: &str) -> Result<Vec<Value>, String> {
+        let dir = self.evidence.as_ref().ok_or("this read answers from the evidence folder: give --evidence <dir>")?;
+        let mut found = Vec::new();
+        let mut entries: Vec<PathBuf> = std::fs::read_dir(dir).map_err(|e| format!("evidence: {e}"))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| !n.starts_with('.')))
+            .collect();
+        entries.sort();
+        for path in entries {
+            let bytes = std::fs::read(&path).map_err(|e| format!("evidence: {e}"))?;
+            let stem = path.file_stem().and_then(|n| n.to_str()).unwrap_or("");
+            if stem != digest(&bytes) || path.extension().and_then(|e| e.to_str()) != Some("json") {
+                return Err(format!("evidence: {} is not named by its digest", path.display()));
+            }
+            let record = from_canonical(&bytes).map_err(|r| format!("evidence: {}: {}", path.display(), r.0))?;
+            let Some(det) = record.get("determinative") else { continue };
+            if mentions(det, id) {
+                let field = |k: &str| det.get(k).cloned().unwrap_or(s(""));
+                found.push(map(vec![
+                    ("record_type", field("record_type")),
+                    ("consequence", field("consequence")),
+                    ("governing_ref", field("governing_ref")),
+                    ("subject_ref", field("subject_ref")),
+                ]));
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// A value in canonical form, as text.
+pub fn canonical_text(v: &Value) -> String {
+    String::from_utf8(canonical(v).unwrap_or_default()).unwrap_or_default()
+}
+
+/// A value indented for people. The bytes on disk stay canonical.
+pub fn pretty(v: &Value) -> String {
+    let mut out = String::new();
+    indent(v, 0, &mut out);
+    out
+}
+
+fn indent(v: &Value, depth: usize, out: &mut String) {
+    let pad = "  ".repeat(depth + 1);
+    let close = "  ".repeat(depth);
+    match v {
+        Value::List(l) if !l.is_empty() => {
+            out.push_str("[\n");
+            for (n, x) in l.iter().enumerate() {
+                out.push_str(&pad);
+                indent(x, depth + 1, out);
+                out.push_str(if n + 1 < l.len() { ",\n" } else { "\n" });
+            }
+            out.push_str(&close);
+            out.push(']');
+        }
+        Value::Map(m) if !m.0.is_empty() => {
+            let mut keys: Vec<&(String, Value)> = m.0.iter().collect();
+            keys.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+            out.push_str("{\n");
+            for (n, (k, x)) in keys.iter().enumerate() {
+                out.push_str(&pad);
+                out.push_str(&canonical_text(&Value::Str(k.clone())));
+                out.push_str(": ");
+                indent(x, depth + 1, out);
+                out.push_str(if n + 1 < keys.len() { ",\n" } else { "\n" });
+            }
+            out.push_str(&close);
+            out.push('}');
+        }
+        other => out.push_str(&canonical_text(other)),
+    }
+}

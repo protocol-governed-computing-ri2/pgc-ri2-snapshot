@@ -1,0 +1,13 @@
+//! The snapshot format: how each artifact becomes a leaf of canonical bytes, how a digest names it,
+//! and how a snapshot is laid out and checked. `SPECIFICATION.md` fixes each one byte for byte, so a
+//! checker in any language can reproduce them.
+
+pub mod accept;
+pub mod canonical;
+pub mod layout;
+pub mod value;
+
+pub use accept::FORMAT;
+pub use canonical::{canonical, canonical_value, digest, from_canonical, Refusal};
+pub use layout::leaf_path;
+pub use value::{Map, Value};

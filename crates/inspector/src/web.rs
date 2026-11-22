@@ -1,0 +1,404 @@
+//! The web page: the same declared reads, for people.
+//!
+//! The server listens on 127.0.0.1 only, as the profile's read surface requires
+//! (`reach: local_read_tool_on_same_host`, `openness: operator_only`), and answers GET requests
+//! only. Every page asks the snapshot's declared reads and shows their answers, so a page can show
+//! nothing a read cannot answer. Add `?json` to any page to see the answers it used. The page loads
+//! nothing from the network and runs no script.
+
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+
+use pgc_ri2_snapshot_format::Value;
+use pgc_ri2_snapshot_inspector::{canonical_text, map, pretty, Inputs, Snapshot};
+
+pub fn serve(snap: &Snapshot, port: u16) -> i32 {
+    let listener = match TcpListener::bind(("127.0.0.1", port)) {
+        Ok(l) => l,
+        Err(e) => {
+            println!("refused: cannot listen on 127.0.0.1:{port}: {e}");
+            return 1;
+        }
+    };
+    println!("serving snapshot {} at http://127.0.0.1:{port}/", snap.identity);
+    for stream in listener.incoming() {
+        if let Ok(stream) = stream {
+            let _ = handle(snap, stream);
+        }
+    }
+    0
+}
+
+fn handle(snap: &Snapshot, mut stream: TcpStream) -> std::io::Result<()> {
+    let mut buf = [0u8; 8192];
+    let n = stream.read(&mut buf)?;
+    let request = String::from_utf8_lossy(&buf[..n]);
+    let mut parts = request.split_whitespace();
+    let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or("/"));
+    let (status, kind, body) = if method != "GET" {
+        ("405 Method Not Allowed", "text/plain", "The inspector answers GET requests only.\n".to_string())
+    } else {
+        route(snap, target)
+    };
+    let head = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body.as_bytes())
+}
+
+fn decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' if i + 2 < bytes.len() => {
+                match std::str::from_utf8(&bytes[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()).ok_or(()) {
+                    Ok(b) => {
+                        out.push(b);
+                        i += 3;
+                    }
+                    Err(_) => {
+                        out.push(b'%');
+                        i += 1;
+                    }
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn route(snap: &Snapshot, target: &str) -> (&'static str, &'static str, String) {
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let path = decode(path);
+    let json = query.split('&').any(|q| q == "json");
+    if let Some(read) = path.strip_prefix("/read/") {
+        let inputs: Inputs = query.split('&').filter_map(|q| q.split_once('=')).map(|(k, v)| (decode(k), decode(v))).collect();
+        return match snap.answer(read, &inputs) {
+            Ok(a) => ("200 OK", "application/json", canonical_text(&a) + "\n"),
+            Err(why) => ("400 Bad Request", "application/json", canonical_text(&map(vec![("refused", Value::Str(why))])) + "\n"),
+        };
+    }
+    let mut page = Page { snap, used: Vec::new() };
+    let built = match path.as_str() {
+        "/" => page.overview(),
+        "/kinds" => page.kinds(),
+        p => match p.split_once('/').map(|(_, r)| r).and_then(|r| r.split_once('/')) {
+            Some(("kind", k)) => page.kind(k),
+            Some(("artifact", id)) => page.artifact(id),
+            Some(("records", id)) => page.records(id),
+            _ => return ("404 Not Found", "text/html", layout("Not found", &format!("<p>No page at <code>{}</code>.</p>", esc(&path)))),
+        },
+    };
+    if json {
+        let used = Value::List(page.used);
+        return ("200 OK", "application/json", canonical_text(&used) + "\n");
+    }
+    match built {
+        Ok((title, body)) => ("200 OK", "text/html", layout(&title, &body)),
+        Err(why) => ("400 Bad Request", "text/html", layout("Refused", &format!("<p class=refused>refused: {}</p>", esc(&why)))),
+    }
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn link(id: &str) -> String {
+    format!("<a href=\"/artifact/{0}\"><code>{0}</code></a>", esc(id))
+}
+
+/// Escape text, and turn each artifact identity in it into a link.
+fn linked(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i].is_ascii_lowercase() && (i == 0 || !(chars[i - 1].is_ascii_alphanumeric() || chars[i - 1] == '_')) {
+            let mut j = i;
+            while j < chars.len() && (chars[j].is_ascii_lowercase() || chars[j] == '_') {
+                j += 1;
+            }
+            if j + 2 < chars.len() && chars[j] == ':' && chars[j + 1] == ':' && chars[j + 2].is_ascii_uppercase() {
+                let mut k = j + 2;
+                while k < chars.len() && (chars[k].is_ascii_uppercase() || chars[k].is_ascii_digit() || chars[k] == '_') {
+                    k += 1;
+                }
+                let id: String = chars[i..k].iter().collect();
+                out.push_str(&format!("<a href=\"/artifact/{0}\">{0}</a>", esc(&id)));
+                i = k;
+                continue;
+            }
+            out.push_str(&esc(&chars[i..j].iter().collect::<String>()));
+            i = j;
+            continue;
+        }
+        out.push_str(&esc(&chars[i].to_string()));
+        i += 1;
+    }
+    out
+}
+
+fn layout(title: &str, body: &str) -> String {
+    format!(
+        "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">\
+<title>{t} · inspect</title><style>{css}</style></head><body><header><a href=\"/\">Snapshot</a> · <a href=\"/kinds\">Kinds map</a></header>\
+<main><h1>{t}</h1>{body}</main></body></html>",
+        t = esc(title),
+        css = CSS
+    )
+}
+
+const CSS: &str = ":root{--bg:#fbfaf7;--fg:#1f2328;--muted:#5d6670;--line:#d8dde3;--accent:#1f5fa8;--box:#ffffff}\
+@media (prefers-color-scheme: dark){:root{--bg:#16181b;--fg:#e6e8eb;--muted:#9aa3ad;--line:#33383f;--accent:#7fb0ea;--box:#1e2126}}\
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}\
+header{padding:10px 16px;border-bottom:1px solid var(--line);font-size:14px}main{padding:8px 16px 40px;max-width:1100px}\
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}h1{font-size:22px;margin:14px 0}h2{font-size:17px;margin:22px 0 8px}\
+table{border-collapse:collapse;margin:6px 0;font-size:14px}td,th{border-bottom:1px solid var(--line);padding:4px 10px 4px 0;text-align:left;vertical-align:top}\
+th{color:var(--muted);font-weight:600}code,pre{font:13px/1.45 ui-monospace,Menlo,monospace}pre{background:var(--box);border:1px solid var(--line);padding:10px;overflow-x:auto}\
+.muted{color:var(--muted)}.refused{color:#b3261e}svg text{fill:var(--fg);font:12px system-ui,sans-serif}svg .cat{fill:var(--muted);font-weight:600}";
+
+/// One page: the reads it asked, in order, so `?json` can show them.
+struct Page<'a> {
+    snap: &'a Snapshot,
+    used: Vec<Value>,
+}
+
+impl Page<'_> {
+    /// Ask the declared read whose answer holds exactly these fields.
+    fn ask(&mut self, fields: &[&str], inputs: &[(&str, &str)]) -> Result<Value, String> {
+        let read = self.snap.read_answering(fields)?;
+        let inputs: Inputs = inputs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let answer = self.snap.answer(&read, &inputs)?;
+        self.used.push(map(vec![
+            ("read", Value::Str(read)),
+            ("inputs", Value::Map(pgc_ri2_snapshot_format::Map(inputs.iter().map(|(k, v)| (k.clone(), Value::Str(v.clone()))).collect()))),
+            ("answer", answer.clone()),
+        ]));
+        Ok(answer)
+    }
+
+    fn artifact_read(&mut self, id: &str) -> Result<Value, String> {
+        self.ask(&["kind", "declaration"], &[("identity", id)])
+    }
+
+    fn identities(&mut self, kind: &str) -> Result<Vec<String>, String> {
+        let a = self.ask(&["identities"], &[("kind", kind)])?;
+        Ok(a.get("identities").map(|l| l.strs().into_iter().map(String::from).collect()).unwrap_or_default())
+    }
+
+    /// The vocabulary's declaration, found through the claimed profile.
+    fn vocabulary(&mut self) -> Result<Value, String> {
+        let claimed = self.snap.claimed.clone();
+        let profile = self.artifact_read(&claimed)?;
+        let vocab = profile.str_at(&["declaration", "refers_to", "kind_vocabulary"]).ok_or("the claimed profile names no kind vocabulary")?.to_string();
+        Ok(self.artifact_read(&vocab)?.get("declaration").cloned().unwrap_or(Value::List(vec![])))
+    }
+
+    fn overview(&mut self) -> Result<(String, String), String> {
+        let me = self.ask(&["snapshot", "constituents", "claimed_profile"], &[])?;
+        let vocab = self.vocabulary()?;
+        let mut body = format!(
+            "<p>Identity <code>{}</code><br>Claims {}<br>{} leaves, {} constituents in the store index</p>\
+<p class=muted>The inspector opened this snapshot after acceptance checks 1 to 5 passed: identity, integrity, totality, the claimed profile and the store index. Check 6, the composition rules, runs in construction (<code>construct --accept</code>).</p>",
+            esc(&self.snap.identity), link(me.str_at(&["claimed_profile"]).unwrap_or("")), self.snap.leaves,
+            me.get("constituents").map(|c| c.list().len()).unwrap_or(0)
+        );
+        let entries = vocab.get("vocabulary").map(|v| v.list().to_vec()).unwrap_or_default();
+        let mut lanes: Vec<String> = Vec::new();
+        for e in &entries {
+            let lane = e.str_at(&["lane"]).unwrap_or("").to_string();
+            if !lanes.contains(&lane) {
+                lanes.push(lane);
+            }
+        }
+        for lane in lanes {
+            body.push_str(&format!("<h2>{}</h2><table><tr><th>Code</th><th>Kind</th><th>Category</th><th>Artifacts</th></tr>", esc(&lane.replace('_', " "))));
+            for e in entries.iter().filter(|e| e.str_at(&["lane"]) == Some(lane.as_str())) {
+                let kind = e.str_at(&["kind"]).unwrap_or("");
+                let n = self.identities(kind)?.len();
+                body.push_str(&format!(
+                    "<tr><td><code>{}</code></td><td><a href=\"/kind/{k}\">{k}</a></td><td>{}</td><td>{n}</td></tr>",
+                    esc(e.str_at(&["code"]).unwrap_or("")), esc(e.str_at(&["category"]).unwrap_or("")), k = esc(kind)
+                ));
+            }
+            body.push_str("</table>");
+        }
+        Ok(("Snapshot".into(), body))
+    }
+
+    fn kinds(&mut self) -> Result<(String, String), String> {
+        let vocab = self.vocabulary()?;
+        let entries = vocab.get("vocabulary").map(|v| v.list().to_vec()).unwrap_or_default();
+        let categories = vocab.get("categories").map(|v| v.list().to_vec()).unwrap_or_default();
+        let mut lanes: Vec<String> = Vec::new();
+        for e in &entries {
+            let lane = e.str_at(&["lane"]).unwrap_or("").to_string();
+            if !lanes.contains(&lane) {
+                lanes.push(lane);
+            }
+        }
+        let cats: Vec<String> = categories.iter().filter_map(|c| c.str_at(&["category"]).map(String::from)).collect();
+        let (label_w, col_w, box_h, gap, head_h) = (120, 240, 26, 6, 34);
+        let mut rows_h = Vec::new();
+        for c in &cats {
+            let most = lanes.iter().map(|l| entries.iter().filter(|e| e.str_at(&["lane"]) == Some(l) && e.str_at(&["category"]) == Some(c)).count()).max().unwrap_or(0);
+            rows_h.push(most.max(1) * (box_h + gap) + 14);
+        }
+        let width = label_w + lanes.len() * col_w + 10;
+        let height = head_h + rows_h.iter().sum::<usize>() + 10;
+        let mut svg = format!("<svg viewBox=\"0 0 {width} {height}\" width=\"100%\" role=img aria-label=\"Kinds by lane and category\" xmlns=\"http://www.w3.org/2000/svg\">");
+        for (i, lane) in lanes.iter().enumerate() {
+            let x = label_w + i * col_w;
+            svg.push_str(&format!("<text x=\"{}\" y=\"20\" class=cat>{}</text>", x + 6, esc(&lane.replace('_', " "))));
+            svg.push_str(&format!("<line x1=\"{x}\" y1=\"28\" x2=\"{x}\" y2=\"{height}\" stroke=\"currentColor\" stroke-opacity=\".15\"/>"));
+        }
+        let palette = ["#5b8def", "#d9822b", "#2f9e72", "#a05ec9", "#c94f6d", "#7a8794"];
+        let mut y = head_h;
+        for (ci, c) in cats.iter().enumerate() {
+            svg.push_str(&format!("<text x=\"4\" y=\"{}\" class=cat>{}</text>", y + 18, esc(c)));
+            svg.push_str(&format!("<line x1=\"0\" y1=\"{y}\" x2=\"{width}\" y2=\"{y}\" stroke=\"currentColor\" stroke-opacity=\".15\"/>"));
+            for (li, lane) in lanes.iter().enumerate() {
+                let mut by = y + 6;
+                for e in entries.iter().filter(|e| e.str_at(&["lane"]) == Some(lane.as_str()) && e.str_at(&["category"]) == Some(c.as_str())) {
+                    let kind = e.str_at(&["kind"]).unwrap_or("");
+                    let n = self.identities(kind)?.len();
+                    let x = label_w + li * col_w + 6;
+                    svg.push_str(&format!(
+                        "<a href=\"/kind/{k}\"><rect x=\"{x}\" y=\"{by}\" width=\"{w}\" height=\"{box_h}\" rx=\"4\" fill=\"{col}\" fill-opacity=\".16\" stroke=\"{col}\"/>\
+<text x=\"{tx}\" y=\"{ty}\">{code} {k} ({n})</text></a>",
+                        k = esc(kind), w = col_w - 14, col = palette[ci % palette.len()], tx = x + 8, ty = by + 17,
+                        code = esc(e.str_at(&["code"]).unwrap_or(""))
+                    ));
+                    by += box_h + gap;
+                }
+            }
+            y += rows_h[ci];
+        }
+        svg.push_str("</svg>");
+        let mut body = format!("<p class=muted>Each box is a kind, in the column of its lane and the row of its category. The number counts the artifacts of that kind.</p>{svg}");
+        body.push_str("<h2>What each category may refer to</h2><table><tr><th>Category</th><th>May refer to</th><th>Authority</th><th>Runs</th></tr>");
+        for c in &categories {
+            body.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                esc(c.str_at(&["category"]).unwrap_or("")),
+                esc(&c.get("may_reference").map(|m| m.strs().join(", ")).unwrap_or_default()),
+                esc(&c.str_at(&["grants_authority"]).unwrap_or("").replace('_', " ")),
+                esc(&c.str_at(&["runs"]).unwrap_or("").replace('_', " "))
+            ));
+        }
+        body.push_str("</table>");
+        Ok(("Kinds map".into(), body))
+    }
+
+    fn kind(&mut self, kind: &str) -> Result<(String, String), String> {
+        let vocab = self.vocabulary()?;
+        let entry = vocab.get("vocabulary").map(|v| v.list().to_vec()).unwrap_or_default().into_iter()
+            .find(|e| e.str_at(&["kind"]) == Some(kind)).ok_or_else(|| format!("the vocabulary lists no kind {kind}"))?;
+        let contract = vocab.get("registry").map(|r| r.list().to_vec()).unwrap_or_default().into_iter()
+            .find(|e| e.str_at(&["kind"]) == Some(kind)).and_then(|e| e.str_at(&["contract"]).map(String::from));
+        let mut body = format!(
+            "<p>Code <code>{}</code> · lane {} · category {} · governance assertion {}</p>",
+            esc(entry.str_at(&["code"]).unwrap_or("")), esc(entry.str_at(&["lane"]).unwrap_or("")),
+            esc(entry.str_at(&["category"]).unwrap_or("")), esc(entry.str_at(&["governance_assertion"]).unwrap_or(""))
+        );
+        if let Some(c) = contract {
+            let decl = self.artifact_read(&c)?;
+            body.push_str(&format!("<h2>Fields</h2><p>From the contract {}.</p><table><tr><th>Field</th><th>Required</th><th>Holds</th></tr>", link(&c)));
+            if let Some(Value::Map(fields)) = decl.at(&["declaration", "fields"]) {
+                for (f, def) in &fields.0 {
+                    let req = matches!(def.get("required"), Some(Value::Bool(true)));
+                    body.push_str(&format!("<tr><td><code>{}</code></td><td>{}</td><td>{}</td></tr>", esc(f), if req { "yes" } else { "no" }, esc(def.str_at(&["holds"]).unwrap_or(""))));
+                }
+            }
+            body.push_str("</table>");
+        }
+        let ids = self.identities(kind)?;
+        body.push_str(&format!("<h2>Artifacts ({})</h2><ul>", ids.len()));
+        for id in &ids {
+            body.push_str(&format!("<li>{}</li>", link(id)));
+        }
+        body.push_str("</ul>");
+        Ok((format!("Kind {kind}"), body))
+    }
+
+    fn artifact(&mut self, id: &str) -> Result<(String, String), String> {
+        let a = self.artifact_read(id)?;
+        let kind = a.str_at(&["kind"]).unwrap_or("").to_string();
+        let gov = self.ask(&["governed_by"], &[("identity", id)])?;
+        let governed: Vec<String> = gov.get("governed_by").map(|g| g.strs().into_iter().map(link).collect()).unwrap_or_default();
+        let mut body = format!(
+            "<p>Kind <a href=\"/kind/{k}\">{k}</a> · <a href=\"/records/{i}\">records about it</a></p><p>Governed by: {}</p>",
+            if governed.is_empty() { "genesis".into() } else { governed.join(", ") },
+            k = esc(&kind), i = esc(id)
+        );
+        let decl = a.get("declaration").cloned().unwrap_or(Value::List(vec![]));
+        if kind == "platform_constitution" || kind == "domain_constitution" {
+            body.push_str(&rows(id, &decl));
+        }
+        body.push_str(&format!("<h2>Declaration</h2><pre>{}</pre>", linked(&pretty(&decl))));
+        Ok((id.to_string(), body))
+    }
+
+    fn records(&mut self, id: &str) -> Result<(String, String), String> {
+        let a = self.ask(&["records"], &[("identity", id)])?;
+        let records = a.get("records").map(|r| r.list().to_vec()).unwrap_or_default();
+        let mut body = format!("<p>About {}. {} records in the evidence folder name it.</p>", link(id), records.len());
+        body.push_str("<table><tr><th>Type</th><th>Consequence</th><th>Governed by</th><th>Subject</th></tr>");
+        for r in &records {
+            body.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td><code>{}</code></td></tr>",
+                esc(r.str_at(&["record_type"]).unwrap_or("")), esc(r.str_at(&["consequence"]).unwrap_or("")),
+                link(r.str_at(&["governing_ref"]).unwrap_or("")), esc(r.str_at(&["subject_ref"]).unwrap_or(""))
+            ));
+        }
+        body.push_str("</table>");
+        Ok((format!("Records about {id}"), body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identities_become_links() {
+        assert_eq!(linked("x platform::PPCN_A_V0, y"), "x <a href=\"/artifact/platform::PPCN_A_V0\">platform::PPCN_A_V0</a>, y");
+        assert_eq!(linked("a<b"), "a&lt;b");
+    }
+
+    #[test]
+    fn decode_reads_percent_escapes() {
+        assert_eq!(decode("platform%3A%3APPCN_A_V0"), "platform::PPCN_A_V0");
+    }
+}
+
+/// A constitution's rows. Each row is the rule in force for its requirement, and a refusal names it
+/// as `<constitution>#<requirement>`.
+fn rows(id: &str, decl: &Value) -> String {
+    let mut out = String::from("<h2>Rows</h2><table><tr><th>Rule</th><th>Title</th><th>Refused when, or gap</th><th>Proof</th></tr>");
+    for r in decl.get("enforcement").map(|e| e.list().to_vec()).unwrap_or_default() {
+        let req = r.str_at(&["requirement"]).unwrap_or("");
+        let how = match r.str_at(&["refuses_when"]) {
+            Some(c) => format!("<code>{}</code>", esc(c)),
+            None => format!("gap: {}", esc(r.str_at(&["gap"]).unwrap_or(""))),
+        };
+        out.push_str(&format!(
+            "<tr><td><code>{}#{}</code></td><td>{}</td><td>{how}</td><td>{}</td></tr>",
+            esc(id), esc(req), esc(r.str_at(&["title"]).unwrap_or("")), esc(r.str_at(&["proof"]).unwrap_or(""))
+        ));
+    }
+    out.push_str("</table>");
+    out
+}
