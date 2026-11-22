@@ -1,0 +1,182 @@
+# Architecture — `pgc-ri2-snapshot`
+
+This document describes what this repository is, what it owns, and what it never does. Read it
+before any code. It assumes no prior familiarity with Protocol-Governed Computing.
+
+For how the RI-2 repositories compose, see `.github/ARCHITECTURE.md`.
+
+---
+
+## 1. What this repo is
+
+This is **what a snapshot is, and how anyone reads one.** A snapshot is the system at one moment, in
+a form that can be named, checked and run. This repository fixes its bytes, reads it for people and
+tools, and holds the one condition language every rule is written in.
+
+> A snapshot is not a build output among others. Its identity is the digest of its own content, so
+> two people comparing identities compare the systems themselves.
+
+**What this repo is not.** It holds no snapshot. It admits nothing and seals nothing: construction
+does both, using the format crate. It runs no request: the runtime does, using the same crate and the
+same condition language.
+
+## 2. Where it sits
+
+```
+                          pgc-ri2-snapshot   ← YOU ARE HERE
+                ┌────────────────┬──────────────────┬─────────────────┐
+                │  format        │  conditions      │  inspector      │
+                │  bytes · digest│  the condition   │  declared reads │
+                │  layout ·      │  language        │  CLI · web page │
+                │  checks 1–5    │                  │                 │
+                └───────┬────────┴────────┬─────────┴────────┬────────┘
+                        │                 │                  │
+          ┌─────────────┼─────────────────┤                  │ reads
+          ▼             ▼                 ▼                  ▼
+    construction    execution         construction      snapshots/<identity>
+    seals, accepts  reads, records    applies rules     people and tools
+                                      execution too
+```
+
+Notice the direction of every arrow. **The crates here depend on nothing outside this repository,
+and the machines depend on them.** The inspector and the conditions crate depend on the format crate,
+never the reverse, so each crate could move to a repository of its own.
+
+## 3. The central idea: one byte form, one digest
+
+Everything RI-2 names by digest rests on one rule: **the same meaning always gives the same bytes.**
+
+| Part | Fixed by |
+|---|---|
+| **Canonical form** | Canonical JSON (RFC 8785). The format refuses a value with no canonical form |
+| **Digest** | SHA-256 over the canonical bytes |
+| **Leaf** | One artifact, or one projection, in its canonical form |
+| **Root** | `root.json`, which lists every leaf with its digest and describes the snapshot |
+| **Identity** | The digest of the root's bytes. It covers every leaf and the self-description |
+| **Layout** | A folder named by the identity: `root.json`, `artifacts/<namespace>/<KIND>/<NAME>.json`, `projections/` |
+
+`SPECIFICATION.md` fixes each one byte for byte. A checker written in any language can reproduce a
+snapshot's identity from that document alone.
+
+## 4. Acceptance trusts no recorded value
+
+Before anything reads a snapshot, acceptance checks it from its bytes, and refuses it whole at the
+first failure:
+
+1. **Identity:** the digest of `root.json` equals the folder's name.
+2. **Integrity:** every leaf exists where its name says, and its digest equals the listed one.
+3. **Totality:** the folder holds the root and the listed leaves, and nothing else.
+4. **Claimed profile:** the profile the root claims is a leaf of kind `platform_profile`.
+5. **Store index:** the store index lists exactly the other leaves.
+
+The format crate performs checks 1 to 5. Check 6, which runs the composition rules again, belongs to
+construction, beside the rule evaluator.
+
+## 5. The inspector reads only what the snapshot declares
+
+The inspector opens a snapshot only after checks 1 to 5 pass. It answers a question only when one of
+the snapshot's own read operations (`PBRO_*`) declares it, and refuses every other question. **So the
+platform decides what anyone may learn about it**, and the inspector holds no query of its own. It
+never asks a running platform, and construction and execution never need it running.
+
+The same answers serve a web page on `127.0.0.1`. The page answers GET requests only, loads nothing
+from the network, and runs no script. Each page is built from declared reads, and `?json` shows the
+answers it used.
+
+## 6. One condition language, two readers
+
+A constitution states each rule that spans artifacts as a condition. A domain states its rules and
+its authorization the same way. The conditions crate evaluates a small subset of the Common
+Expression Language: every expression it accepts is valid CEL. Construction applies constitutions
+with it, and the runtime evaluates domain rules with it, **so both read every rule the same way.**
+
+Each evaluation runs within a step budget, and any error is a fault. An error never passes a rule.
+
+## 7. What it owns, and what it never does
+
+**It owns:**
+
+- **the snapshot format:** the canonical form, the digest, the layout and acceptance checks 1 to 5;
+- **the inspector:** every declared read, on the command line and in a local web page;
+- **the condition language:** the one evaluator construction and the runtime share.
+
+**It never:**
+
+- **holds a snapshot.** Snapshots live in the workspace's `snapshots/`, outside every repository.
+- **answers an undeclared question.**
+- **opens a snapshot that fails acceptance.**
+- **lets a rule pass on error.**
+- **writes a snapshot.** Only construction seals.
+
+## 8. Try it: ask a snapshot what it allows
+
+```sh
+W=~/protocol-governed-computing-ri2
+S=$(dirname $(grep -l '"proposal":"GENESIS_LOCAL_UNSIGNED_V0"' $W/snapshots/*/root.json))
+I=$W/pgc-ri2-snapshot/target/release/inspect
+$I $S --reads
+$I $S platform::PBRO_EVERYTHING_V0 x=1
+```
+
+```
+platform::PBRO_ARTIFACTS_BY_KIND_V0
+  inputs: kind
+  answer: identities
+platform::PBRO_ARTIFACT_BY_IDENTITY_V0
+  inputs: identity
+  answer: declaration, kind
+…
+refused: the snapshot declares no read platform::PBRO_EVERYTHING_V0
+```
+
+### What just happened
+
+The first command listed what the snapshot lets anyone ask. The second asked something it does not
+declare, and the inspector refused rather than looking. Run `$I $S --evidence $W/evidence --serve`
+and open `http://127.0.0.1:7878/` to browse the same answers.
+
+## 9. Layout
+
+```
+SPECIFICATION.md        the snapshot's bytes: canonical form, digest, layout, acceptance
+crates/
+    format/             crate pgc-ri2-snapshot-format
+        canonical.rs    the canonical form
+        value.rs        the value model
+        layout.rs       where each leaf lives
+        accept.rs       acceptance checks 1 to 5
+    conditions/         crate pgc-ri2-conditions: the condition language
+    inspector/          crate pgc-ri2-snapshot-inspector, binary inspect
+        lib.rs          the declared reads
+        web.rs          the local web page
+doc/INSPECTOR_PLAN.md   why the inspector reads the sealed snapshot directly
+```
+
+## 10. Rules this repo enforces
+
+1. **The same meaning always gives the same bytes**, and every digest covers those bytes.
+2. **A snapshot's identity covers every leaf and its own description.**
+3. **Acceptance trusts no recorded value**, and refuses a snapshot whole.
+4. **The inspector answers only declared reads**, and only from an accepted snapshot.
+5. **The web page reads only.** It listens on this host, answers GET requests, and runs no script.
+6. **One condition language serves construction and the runtime**, and an error never passes a rule.
+7. **The format crate depends on nothing in this workspace.**
+
+## 11. How to know it works
+
+```sh
+cargo test
+cd ~/protocol-governed-computing-ri2/pgc-ri2-transformation && python3 -I tools/tests/cel_cases.py ../pgc-ri2-construction/tests/cel_cases.txt
+```
+
+The unit tests cover the canonical form, the layout and the web page. The shared condition language
+cases run through the Python evaluator here, and through the Rust evaluator in construction's
+`cargo test`, and both must agree. The regression's acceptance cases forge sealed snapshots, and each
+must fail at the check it targets.
+
+## 12. Where the architecture is explained
+
+- `SPECIFICATION.md`: the bytes, for anyone writing a second checker.
+- `doc/INSPECTOR_PLAN.md`: the inspector's design.
+- `pgc-ri2-transformation/doc/CONDITION_LANGUAGE.md`: the condition language.
+- `pgc-ri2-transformation/doc/RI-2_ARCHITECTURE_DISCUSSION.md`: the snapshot in the spine.
