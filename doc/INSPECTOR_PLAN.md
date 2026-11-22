@@ -127,7 +127,7 @@ crate in the inspector's manifest.
 | Step | Delivers | Done when |
 |---|---|---|
 | 1 | The workspace: the format crate moves into `crates/format/`, and the inspector crate starts empty | `cargo test` passes, construction builds against the new path, and every slice-1 check still passes |
-| 2 | Acceptance checks 1 to 5 move into the format crate | `construct --accept` and `tools/acceptance_cases.py` give the same results |
+| 2 | Acceptance checks 1 to 5 move into the format crate | `construct --accept` and `tools/tests/acceptance_cases.py` give the same results |
 | 3 | The inspector library and command line: open, check, and the five reads | Each read answers on the genesis, refuses a question no declaration covers, and refuses a forged snapshot |
 | 4 | The web page: the six pages and their JSON forms | A person can walk from the snapshot to any artifact, and from a constitution row to its invariant |
 | 5 | The closed loop: transformation records the questions it asks | A derivation record names its baseline and every question with its answer digest |
