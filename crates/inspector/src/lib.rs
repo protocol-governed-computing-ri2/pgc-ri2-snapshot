@@ -162,6 +162,14 @@ impl Snapshot {
         self.projections.get("identity_index")?.list().iter().find(|r| r.str_at(&["identity"]) == Some(id))
     }
 
+    /// The identities the kind index lists for one kind.
+    fn of_kind(&self, kind: &str) -> Vec<String> {
+        self.projections.get("kind_index").map(Value::list).unwrap_or(&[]).iter()
+            .find(|r| r.str_at(&["kind"]) == Some(kind))
+            .map(|r| r.get("identities").map(|l| l.strs().into_iter().map(String::from).collect()).unwrap_or_default())
+            .unwrap_or_default()
+    }
+
     /// Answer one declared read.
     pub fn answer(&self, read: &str, inputs: &Inputs) -> Result<Value, String> {
         let d = self.reads().into_iter().find(|(id, _)| *id == read).map(|(_, d)| d)
@@ -230,6 +238,54 @@ impl Snapshot {
                         return Err(format!("{read} does not declare that it reads evidence"));
                     }
                     Value::List(self.records_about(id)?)
+                }
+                "writers" => {
+                    need("kind_index")?;
+                    need("canonical_form")?;
+                    let id = input("identity")?;
+                    known(id)?;
+                    let mut writers = Vec::new();
+                    for intent in self.of_kind("intent") {
+                        let decl = self.artifacts[&intent].get("declaration");
+                        let operation = decl.and_then(|d| d.get("operation")).cloned().unwrap_or(s(""));
+                        for a in decl.and_then(|d| d.get("affects")).map(Value::list).unwrap_or(&[]) {
+                            if a.str_at(&["target"]) != Some(id) {
+                                continue;
+                            }
+                            let mut entry = Map::default();
+                            entry.insert("intent".into(), s(&intent));
+                            entry.insert("operation".into(), operation.clone());
+                            for (k, v) in a.as_map().map(|m| m.0.clone()).unwrap_or_default() {
+                                if k != "target" {
+                                    entry.insert(k, v);
+                                }
+                            }
+                            writers.push(Value::Map(entry));
+                        }
+                    }
+                    Value::List(writers)
+                }
+                "transitions" => {
+                    need("kind_index")?;
+                    need("canonical_form")?;
+                    let id = input("identity")?;
+                    if known(id)?.str_at(&["kind"]) != Some("object_type") {
+                        return Err(format!("{id} is no object type, so it has no lifecycle"));
+                    }
+                    let intents = self.of_kind("intent");
+                    let takes = |by: &str| intents.iter().find(|i| {
+                        let d = self.artifacts[i.as_str()].get("declaration");
+                        d.and_then(|d| d.str_at(&["operation"])) == Some(by)
+                            && d.and_then(|d| d.get("affects")).map(Value::list).unwrap_or(&[]).iter().any(|a| a.str_at(&["target"]) == Some(id))
+                    }).cloned();
+                    let lifecycle = self.artifacts[id].at(&["declaration", "lifecycle", "transitions"]).map(Value::list).unwrap_or(&[]);
+                    Value::List(lifecycle.iter().map(|t| {
+                        let mut entry = t.as_map().cloned().unwrap_or_default();
+                        if let Some(i) = t.str_at(&["by"]).and_then(takes) {
+                            entry.insert("intent".into(), s(&i));
+                        }
+                        Value::Map(entry)
+                    }).collect())
                 }
                 "snapshot" => s(&self.identity),
                 "claimed_profile" => s(&self.claimed),
