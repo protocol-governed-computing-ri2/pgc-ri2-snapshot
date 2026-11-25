@@ -293,7 +293,7 @@ mod tests {
             assert!(canonical(&Value::Str(w.into())).is_err(), "{w} should be refused");
         }
         let digest = "0b5f68ac473281e2e89a41c394803a32789ec13e7eeb71816a12e46e77c5e37c";
-        for w in ["none", "platform::PPNP_LOCAL_UNSIGNED_V0", "EX-12", "3b", "6a", "v1", "no_schema", digest, "0xyz", "0b"] {
+        for w in ["none", "platform::PPNP_LOCAL_UNSIGNED", "EX-12", "3b", "6a", "v1", "no_schema", digest, "0xyz", "0b"] {
             assert!(canonical(&Value::Str(w.into())).is_ok(), "{w} should pass");
         }
     }

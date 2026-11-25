@@ -112,21 +112,21 @@ Each evaluation runs within a step budget, and any error is a fault. An error ne
 
 ```sh
 W=~/protocol-governed-computing-ri2
-S=$(dirname $(grep -l '"proposal":"GENESIS_LOCAL_UNSIGNED_V0"' $W/snapshots/*/root.json))
+S=$(dirname $(grep -l '"proposal":"GENESIS_LOCAL_UNSIGNED"' $W/snapshots/*/root.json))
 I=$W/pgc-ri2-snapshot/target/release/inspect
 $I $S --reads
-$I $S platform::PBRO_EVERYTHING_V0 x=1
+$I $S platform::PBRO_EVERYTHING x=1
 ```
 
 ```
-platform::PBRO_ARTIFACTS_BY_KIND_V0
+platform::PBRO_ARTIFACTS_BY_KIND
   inputs: kind
   answer: identities
-platform::PBRO_ARTIFACT_BY_IDENTITY_V0
+platform::PBRO_ARTIFACT_BY_IDENTITY
   inputs: identity
   answer: declaration, kind
 …
-refused: the snapshot declares no read platform::PBRO_EVERYTHING_V0
+refused: the snapshot declares no read platform::PBRO_EVERYTHING
 ```
 
 ### What just happened

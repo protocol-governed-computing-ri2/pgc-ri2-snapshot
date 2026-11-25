@@ -686,9 +686,7 @@ fn call(name: &str, a: &[V], ctx: &Ctx) -> Result<V, String> {
         "identity_name" => {
             let i = st(&arg(0)?, "identity_name()")?;
             let after = i.split_once("::").map(|(_, n)| n).ok_or("identity_name() needs an identity")?;
-            let rest = after.split_once('_').map(|(_, r)| r).ok_or("identity_name() needs a code")?;
-            let cut = rest.rfind("_V").filter(|&p| p + 2 < rest.len() && rest[p + 2..].chars().all(|c| c.is_ascii_digit()));
-            s(match cut { Some(p) => &rest[..p], None => rest })
+            s(after.split_once('_').map(|(_, r)| r).ok_or("identity_name() needs a code")?)
         }
         "references" => V::List(Rc::new(references(&arg(0)?, &arg(1)?))),
         "artifacts" => {

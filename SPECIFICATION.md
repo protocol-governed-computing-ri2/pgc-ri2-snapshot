@@ -8,7 +8,7 @@ and acceptance. A checker written in any language can reproduce each one from th
 ## 1. The canonical form
 
 The canonical form is the one byte form of a value. Every digest in RI-2 is computed over it, so the
-same meaning always gives the same digest. `platform::PPPJ_CANONICAL_FORM_V0` governs it.
+same meaning always gives the same digest. `platform::PPPJ_CANONICAL_FORM` governs it.
 
 ### 1.1 Values
 
@@ -92,7 +92,7 @@ and for inspection, and appears in no projection (SU-7):
   identity in force takes an address from 1, in sorted order, in the range `identity`. Each word
   the execution plan uses takes an address from 100001, in sorted order, in the range `word`.
 - **`execution_plan`**: a mapping `{debug_log, operations, workflows}`, every name written as its
-  address and `0` for none (`platform::PPPJ_EXECUTION_PLAN_V0` gives its fields). `debug_log` names
+  address and `0` for none (`platform::PPPJ_EXECUTION_PLAN` gives its fields). `debug_log` names
   the debug log in force and the lines it keeps. Each operation lists the actors its namespace
   declares. Module digests stay as written. The runtime checks the plan's structure before it runs
   anything, and refuses a plan that fails the check.
@@ -132,8 +132,8 @@ artifact declares. That name is also the stem of the artifact's authored file:
 ```
 
 `<KIND>` is the artifact's kind in capitals, so the leaves of one kind sit together. For example,
-the leaf of `platform::PPCN_SNAPSHOT_V0`, a `platform_constitution`, is
-`artifacts/platform/PLATFORM_CONSTITUTION/PPCN_SNAPSHOT_V0.json`. A namespace and a kind hold
+the leaf of `platform::PPCN_SNAPSHOT`, a `platform_constitution`, is
+`artifacts/platform/PLATFORM_CONSTITUTION/PPCN_SNAPSHOT.json`. A namespace and a kind hold
 lowercase letters, digits and underscores, and a name holds capitals, digits and underscores, so no
 path can leave the folder.
 

@@ -38,9 +38,9 @@ cargo test
 I=target/release/inspect
 S=../snapshots/<identity>
 $I $S --reads
-$I $S platform::PBRO_ARTIFACTS_BY_KIND_V0 kind=authority
-$I $S --evidence ../evidence platform::PBRO_DETERMINATIONS_ABOUT_V0 identity=platform::PPNP_LOCAL_UNSIGNED_V0
-$I $S --show platform::PPAU_OWNER_V0
+$I $S platform::PBRO_ARTIFACTS_BY_KIND kind=authority
+$I $S --evidence ../evidence platform::PBRO_DETERMINATIONS_ABOUT identity=platform::PPNP_LOCAL_UNSIGNED
+$I $S --show platform::PPAU_OWNER
 $I $S --evidence ../evidence --serve
 ```
 

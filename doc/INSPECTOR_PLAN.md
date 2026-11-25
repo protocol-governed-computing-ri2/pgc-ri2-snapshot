@@ -63,11 +63,11 @@ pick the code. It holds no list of questions of its own.
 
 | Read operation | Answers | Reads |
 |---|---|---|
-| `PBRO_ARTIFACT_BY_IDENTITY_V0` | One artifact's declaration | The identity index |
-| `PBRO_ARTIFACTS_BY_KIND_V0` | The identities of one kind | The kind index |
-| `PBRO_GOVERNANCE_OF_V0` | What governs an artifact | The identity index |
-| `PBRO_DETERMINATIONS_ABOUT_V0` | The records about an identity | The identity index and the evidence folder |
-| `PBRO_SNAPSHOT_SELF_V0` | What the snapshot holds and claims | The root |
+| `PBRO_ARTIFACT_BY_IDENTITY` | One artifact's declaration | The identity index |
+| `PBRO_ARTIFACTS_BY_KIND` | The identities of one kind | The kind index |
+| `PBRO_GOVERNANCE_OF` | What governs an artifact | The identity index |
+| `PBRO_DETERMINATIONS_ABOUT` | The records about an identity | The identity index and the evidence folder |
+| `PBRO_SNAPSHOT_SELF` | What the snapshot holds and claims | The root |
 
 **Records come from the evidence folder.** A determination record sits beside the snapshot, not in
 it. The evidence folder has no index yet, so the inspector reads every record in the folder the
