@@ -645,6 +645,29 @@ fn call(name: &str, a: &[V], ctx: &Ctx) -> Result<V, String> {
             }
             V::List(Rc::new(sorted_by_text(out)))
         }
+        "reachable" => {
+            let edges = list(&arg(0)?, "reachable()")?;
+            let mut out: Vec<V> = Vec::new();
+            for x in list(&arg(1)?, "reachable()")?.iter() {
+                if !out.contains(x) {
+                    out.push(x.clone());
+                }
+            }
+            let mut i = 0;
+            while i < out.len() {
+                for e in edges.iter() {
+                    let pair = list(e, "reachable()")?;
+                    if pair.len() != 2 {
+                        return Err("reachable() needs a list of [from, to] pairs".into());
+                    }
+                    if pair[0] == out[i] && !out.contains(&pair[1]) {
+                        out.push(pair[1].clone());
+                    }
+                }
+                i += 1;
+            }
+            V::List(Rc::new(out))
+        }
         "count" => {
             let v = arg(1)?;
             V::Int(list(&arg(0)?, "count()")?.iter().filter(|x| **x == v).count() as i64)
