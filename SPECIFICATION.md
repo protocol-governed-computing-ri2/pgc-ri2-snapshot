@@ -74,6 +74,12 @@ A snapshot is a two-level Merkle tree: a root over leaves.
 | `projection` | The projection's name, such as `identity_index` | The canonical form of the projection |
 | `component` | The component's identity | The component's bytes, as built |
 
+**Each component the snapshot binds is a component leaf.** A runtime binding names a capability and
+its module's digest, and the leaf takes the capability's identity. A platform side effect names its
+own module in `binding.component`, and the leaf takes the side effect's identity. Construction reads
+each module from the module store it is given, by digest, and refuses to seal one whose bytes
+differ. A component leaf and an artifact leaf may share a name; the root keeps them apart by type.
+
 The `canonical_form` projection adds no leaf: the artifact leaves are the canonical forms.
 
 ### 3.2 Projections
@@ -165,6 +171,9 @@ Acceptance trusts no recorded value. It refuses the snapshot whole at the first 
    - `integrity_recomputed_from_constituent_bytes` holds through checks 1 to 5.
    - `composition_conformance_rules_pass`: a checker runs the composition rules again over every
      artifact leaf, with the snapshot's own policy leaves as the closure.
+
+   Acceptance also checks that each component the snapshot binds in force is a component leaf whose
+   digest is the module digest its binding names. The runtime loads modules only from these leaves.
 
    Acceptance refuses a snapshot whose profile names a check it cannot perform. It reports the
    items the profile lists as `pending`.
