@@ -133,3 +133,81 @@ pub fn verify(dir: &Path) -> Result<String, String> {
 
     Ok(format!("verified release {id}: {} members, {} snapshots, head {head}", listed.len(), snaps.len()))
 }
+
+/// The requirement files the root lists, by path and text.
+fn requirements(dir: &Path, root: &Value) -> Vec<(String, String)> {
+    root.get("members").map(Value::list).unwrap_or(&[]).iter()
+        .filter_map(|m| m.get("path").and_then(Value::as_str))
+        .filter(|p| p.starts_with("requirements/") && p.ends_with(".md"))
+        .filter_map(|p| std::fs::read_to_string(dir.join(p)).ok().map(|t| (p.to_string(), t)))
+        .collect()
+}
+
+/// The decision entry that confirms `digest` for `question`, as its lines.
+fn entry<'a>(log: &'a str, question: &str, digest: &str) -> Option<Vec<&'a str>> {
+    let mut current: Vec<&str> = Vec::new();
+    let mut found = None;
+    for line in log.lines().chain(std::iter::once("- question: end")) {
+        if line.starts_with("- question: ") {
+            if current.first() == Some(&format!("- question: {question}").as_str())
+                && current.iter().any(|l| l.trim() == format!("answer_digest: {digest}")) {
+                found = Some(current.clone());
+            }
+            current.clear();
+        }
+        current.push(line);
+    }
+    found
+}
+
+fn field<'a>(lines: &[&'a str], key: &str) -> Option<&'a str> {
+    let at = lines.iter().position(|l| l.trim_start().starts_with(&format!("{key}:")))?;
+    let v = lines[at].trim_start()[key.len() + 1..].trim();
+    if v == ">-" || v == ">" || v == "|" {
+        lines.get(at + 1).map(|l| l.trim())
+    } else {
+        Some(v)
+    }
+}
+
+/// Trace one artifact of the package's head back to the ledger questions behind it (P4). The
+/// package must verify first. Each answer the artifact's provenance names must have an entry in the
+/// packaged decision log that confirms it.
+pub fn trace(dir: &Path, identity: &str) -> Result<String, String> {
+    verify(dir)?;
+    let dir = dir.canonicalize().map_err(|e| e.to_string())?;
+    let root = from_canonical(&read(&dir, "release.json")?).map_err(|r| r.0)?;
+    let head = str_of(&root, "head", "trace")?;
+    let leaves = accept::artifacts(&dir.join("snapshots").join(head))?;
+    let (_, leaf) = leaves.iter().find(|(n, _)| n == identity).ok_or(format!("trace: the head holds no artifact {identity}"))?;
+    let kind = leaf.str_at(&["envelope", "kind"]).unwrap_or("");
+    let mut out = vec![format!("{identity}, of kind {kind}, in head {head}")];
+    let prov = leaf.at(&["declaration", "provenance"]).ok_or(format!("trace: {identity} names no provenance"))?;
+    if let Some(seed) = prov.get("seed").and_then(Value::as_str) {
+        let items = prov.get("items").map(Value::strs).unwrap_or_default().join(", ");
+        out.push(format!("  the platform seeded it from {seed}, items {items}"));
+        out.push("  the platform's own ledger travels in the platform's release".into());
+        return Ok(out.join("\n"));
+    }
+    let ledger_id = prov.get("ledger").and_then(Value::as_str).ok_or(format!("trace: {identity} names no ledger"))?;
+    let files = requirements(&dir, &root);
+    let (ledger_path, ledger) = files.iter().find(|(_, t)| t.lines().any(|l| l.starts_with(&format!("identity: `{ledger_id}`"))))
+        .ok_or(format!("trace: the package holds no ledger {ledger_id}"))?;
+    let (log_path, log) = files.iter().find(|(_, t)| t.lines().any(|l| l.starts_with("identity: ") && l.contains(&format!("· ledger `{ledger_id}`"))))
+        .ok_or(format!("trace: the package holds no decision log for {ledger_id}"))?;
+    out.push(format!("  from the ledger {ledger_id}, {ledger_path}, confirmed in {log_path}"));
+    for a in prov.get("answers").map(Value::list).unwrap_or(&[]) {
+        let q = a.get("question").and_then(Value::as_str).unwrap_or("");
+        let d = a.get("digest").and_then(Value::as_str).unwrap_or("");
+        let heading = ledger.lines().find(|l| l.starts_with('#') && l.trim_start_matches('#').trim_start().starts_with(&format!("{q} · ")))
+            .map(|l| l.trim_start_matches('#').trim()).ok_or(format!("trace: the ledger asks no question {q}"))?;
+        let e = entry(log, q, d).ok_or(format!("trace: no entry in the decision log confirms answer {d} to {q}"))?;
+        out.push(format!("  {heading}"));
+        out.push(format!("    answer {}…, confirmed by {} ({}, {})", &d[..12], field(&e, "confirmed_by").unwrap_or("nobody named"),
+                         field(&e, "confirmation").unwrap_or("?"), field(&e, "origin").unwrap_or("?")));
+        if let Some(said) = field(&e, "designer_said") {
+            out.push(format!("    the designer said: {said}"));
+        }
+    }
+    Ok(out.join("\n"))
+}

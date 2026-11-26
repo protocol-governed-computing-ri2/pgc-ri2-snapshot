@@ -6,6 +6,7 @@
 //! Every form opens the snapshot only after acceptance checks 1 to 5 pass.
 //!
 //! `inspect --release <package>` verifies a release package and writes nothing (`release.rs`).
+//! `--trace <identity>` then follows one artifact of its head back to the ledger questions behind it.
 
 mod release;
 mod web;
@@ -19,7 +20,7 @@ const USAGE: &str = "usage: inspect <snapshot-dir> [--evidence <dir>] <read> [<i
        inspect <snapshot-dir> [--evidence <dir>] --reads
        inspect <snapshot-dir> [--evidence <dir>] --serve [--port <n>]
        inspect <snapshot-dir> --show <leaf-name>
-       inspect --release <package>";
+       inspect --release <package> [--trace <identity>]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -32,6 +33,15 @@ fn refuse(why: &str) -> i32 {
 }
 
 fn run(a: &[&str]) -> i32 {
+    if let ["--release", package, "--trace", identity] = a {
+        return match release::trace(Path::new(package), identity) {
+            Ok(text) => {
+                println!("{text}");
+                0
+            }
+            Err(why) => refuse(&format!("release {package}: {why}")),
+        };
+    }
     if let ["--release", package] = a {
         return match release::verify(Path::new(package)) {
             Ok(line) => {

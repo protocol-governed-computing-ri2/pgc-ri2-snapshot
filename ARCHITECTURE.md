@@ -87,7 +87,10 @@ answers it used.
 the package's identity, the digest of every member, that the package holds no file its root leaves
 out, each snapshot with acceptance checks 1 to 5, the chain from the head, and the list of changed
 artifacts (`src/release.rs`). An evidence member is digested on its determinative part, so a rebuild
-gives the same identity. The design is `pgc-ri2-transformation/doc/RELEASE_PACKAGE.md`.
+gives the same identity. `--trace <identity>` then reads the artifact's provenance in the head, and
+finds each question in the packaged ledger and the entry that confirmed each answer in the packaged
+decision log, each by the identity its header declares. The design is
+`pgc-ri2-transformation/doc/RELEASE_PACKAGE.md`.
 
 ## 6. One condition language, two readers
 
