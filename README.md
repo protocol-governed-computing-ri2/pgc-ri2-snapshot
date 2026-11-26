@@ -52,7 +52,7 @@ $I --release <release package> --trace webmail::DBCS_SEND_MESSAGE
 | `<read> <input>=<value>` | Answers one declared read, in canonical form |
 | `--show <identity>` | Prints one leaf, indented for people |
 | `--serve` | Serves the same answers as a web page on `127.0.0.1:7878`. Add `--port <n>` to choose another |
-| `--release <package>` | Verifies a release package: its identity, every member's digest, that it holds nothing unlisted, each snapshot and the chain, and `changed`. It writes nothing |
+| `--release <package>` | Verifies a release package: its identity, every member's digest, that it holds nothing unlisted, each snapshot and the chain, `changed`, and each runtime attestation. A public copy may withhold the decision logs its `withheld.json` names. It writes nothing |
 | `--release <package> --trace <identity>` | Verifies the package, then follows one artifact of its head to the ledger questions behind it, each with the decision entry that confirmed the answer |
 
 Each prints its answer and exits 0, or prints `refused:` and the reason and exits 1. The inspector

@@ -11,8 +11,22 @@
 //!    such as a Finder file, is ignored, as acceptance ignores it.
 //! 4. **Snapshots.** Each snapshot passes acceptance checks 1 to 5. The chain from `head` through
 //!    each root's `baseline` reaches every snapshot, and only those.
-//! 5. **Changed.** A first release lists every artifact of its head. A later release's list waits
-//!    for the release chain (P5).
+//! 5. **Changed.** A first release lists every artifact of its head. A later release names its
+//!    predecessor's head, which must lie on its own chain, and lists each artifact whose leaf
+//!    differs between the two heads (RP14).
+//!
+//! **A public copy may withhold the decision logs (RP12).** It keeps `release.json` byte for byte,
+//! so it keeps the release identity, and lists what it withholds in `withheld.json` beside the root.
+//! The verifier accepts a listed member that is absent only when `withheld.json` names it, and only
+//! under `requirements/`. Every member it holds must still match its digest.
+//!
+//! 6. **Attestations.** The package attests at least one runtime (P6). Each attestation is named by
+//!    its runtime's digest, names the head, and names a run record the package holds. That record
+//!    ran against the head and found what the attestation says.
+//! 7. **Predecessor.** A later release needs its predecessor's package beside it, in a folder named
+//!    by the predecessor's identity. The verifier verifies that package first, and so the whole
+//!    chain back to the first release. The predecessor releases the same system, and its head is
+//!    the head this release names. So altering any past release breaks every release after it (P5).
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -62,6 +76,18 @@ pub fn verify(dir: &Path) -> Result<String, String> {
         return Err(format!("identity: release.json does not declare format {FORMAT}"));
     }
 
+    // a public copy names what it withholds
+    let withheld: BTreeSet<String> = match std::fs::read(dir.join("withheld.json")) {
+        Err(_) => BTreeSet::new(),
+        Ok(b) => {
+            let w = from_canonical(&b).map_err(|r| format!("withheld: withheld.json: {}", r.0))?;
+            w.get("withheld").map(Value::strs).unwrap_or_default().into_iter().map(String::from).collect()
+        }
+    };
+    if let Some(bad) = withheld.iter().find(|p| !p.starts_with("requirements/")) {
+        return Err(format!("withheld: a public copy withholds only requirements, and it names {bad}"));
+    }
+
     // 2. members
     let mut listed = BTreeSet::new();
     for m in root.get("members").map(Value::list).unwrap_or(&[]) {
@@ -69,6 +95,13 @@ pub fn verify(dir: &Path) -> Result<String, String> {
         let want = str_of(m, "digest", "members")?;
         if path.starts_with('/') || path.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
             return Err(format!("members: {path} is no path inside the package"));
+        }
+        if withheld.contains(path) {
+            if dir.join(path).exists() {
+                return Err(format!("withheld: {path} is named withheld, and the copy holds it"));
+            }
+            listed.insert(path.to_string());
+            continue;
         }
         let b = read(&dir, path).map_err(|e| format!("members: missing {e}"))?;
         let got = if path.starts_with("evidence/") {
@@ -90,7 +123,7 @@ pub fn verify(dir: &Path) -> Result<String, String> {
     let mut present = Vec::new();
     files(&dir, &dir, &mut present).map_err(|e| format!("totality: {e}"))?;
     present.sort();
-    if let Some(extra) = present.iter().find(|p| p.as_str() != "release.json" && !listed.contains(p.as_str())) {
+    if let Some(extra) = present.iter().find(|p| p.as_str() != "release.json" && p.as_str() != "withheld.json" && !listed.contains(p.as_str())) {
         return Err(format!("totality: the package holds {extra}, which the root does not list"));
     }
 
@@ -118,20 +151,83 @@ pub fn verify(dir: &Path) -> Result<String, String> {
     }
 
     // 5. changed
-    if str_of(&root, "predecessor", "changed")? == "none" {
-        let r = from_canonical(&read(&dir, &format!("snapshots/{head}/root.json"))?).map_err(|r| r.0)?;
-        let mut all: Vec<&str> = r.get("leaves").map(Value::list).unwrap_or(&[]).iter()
+    let leaves = |at: &str| -> Result<std::collections::BTreeMap<String, String>, String> {
+        let r = from_canonical(&read(&dir, &format!("snapshots/{at}/root.json"))?).map_err(|r| r.0)?;
+        Ok(r.get("leaves").map(Value::list).unwrap_or(&[]).iter()
             .filter(|l| l.get("type").and_then(Value::as_str) == Some("artifact"))
-            .filter_map(|l| l.get("name").and_then(Value::as_str))
-            .collect();
-        all.sort();
-        let said: Vec<&str> = root.get("changed").map(Value::strs).unwrap_or_default();
-        if said != all {
+            .filter_map(|l| Some((l.get("name")?.as_str()?.to_string(), l.get("digest")?.as_str()?.to_string())))
+            .collect())
+    };
+    let said: Vec<&str> = root.get("changed").map(Value::strs).unwrap_or_default();
+    let predecessor = str_of(&root, "predecessor", "changed")?.to_string();
+    let now = leaves(&head)?;
+    if predecessor == "none" {
+        if !said.iter().copied().eq(now.keys().map(String::as_str)) {
             return Err("changed: a first release lists every artifact of its head, and this root does not".into());
+        }
+    } else {
+        let before_head = str_of(&root, "predecessor_head", "changed")?.to_string();
+        if before_head == head || !chain.contains(&before_head) {
+            return Err(format!("changed: the predecessor's head {before_head} does not lie on the chain before the head"));
+        }
+        let before = leaves(&before_head)?;
+        let names: BTreeSet<&String> = now.keys().chain(before.keys()).collect();
+        let differ: Vec<&str> = names.into_iter().filter(|n| now.get(*n) != before.get(*n)).map(String::as_str).collect();
+        if said != differ {
+            return Err(format!("changed: {} artifacts differ from the predecessor's head, and the root lists {}", differ.len(), said.len()));
         }
     }
 
-    Ok(format!("verified release {id}: {} members, {} snapshots, head {head}", listed.len(), snaps.len()))
+    // 6. attestations
+    let attested: Vec<&String> = listed.iter().filter(|p| p.starts_with("attestations/")).collect();
+    if attested.is_empty() {
+        return Err("attestations: the package attests no runtime".into());
+    }
+    for path in &attested {
+        let a = from_canonical(&read(&dir, path)?).map_err(|r| format!("attestations: {path}: {}", r.0))?;
+        let digest = a.str_at(&["runtime", "digest"]).unwrap_or("");
+        if path.as_str() != format!("attestations/{digest}.json") {
+            return Err(format!("attestations: {path} is not named by its runtime's digest {digest}"));
+        }
+        if a.get("head").and_then(Value::as_str) != Some(head.as_str()) {
+            return Err(format!("attestations: {path} names another head than {head}"));
+        }
+        let record = a.get("record").and_then(Value::as_str).unwrap_or("");
+        let at = format!("evidence/{record}.json");
+        if !listed.contains(&at) {
+            return Err(format!("attestations: {path} names the record {record}, which the package does not hold"));
+        }
+        let r = from_canonical(&read(&dir, &at)?).map_err(|r| r.0)?;
+        let det = r.get("determinative").ok_or(format!("attestations: {at} has no determinative part"))?;
+        if det.get("record_type").and_then(Value::as_str) != Some("run_cases") || det.get("input_ref").and_then(Value::as_str) != Some(head.as_str()) {
+            return Err(format!("attestations: {at} is no run of the cases against the head"));
+        }
+        if det.get("resulting_state") != a.get("held") {
+            return Err(format!("attestations: {path} says the run held {}, and its record says {}",
+                               a.str_at(&["held"]).unwrap_or("nothing"), det.str_at(&["resulting_state"]).unwrap_or("nothing")));
+        }
+    }
+
+    // 7. predecessor: the package beside this one, verified first, so the whole chain holds
+    let mut after = String::new();
+    if predecessor != "none" {
+        let beside = dir.parent().map(|p| p.join(&predecessor)).ok_or("predecessor: the package has no folder beside it")?;
+        if !beside.is_dir() {
+            return Err(format!("predecessor: the release {predecessor} is not beside this package"));
+        }
+        verify(&beside).map_err(|e| format!("predecessor: {predecessor}: {e}"))?;
+        let before = from_canonical(&read(&beside, "release.json")?).map_err(|r| r.0)?;
+        if before.get("system") != root.get("system") {
+            return Err(format!("predecessor: {predecessor} releases another system"));
+        }
+        if before.get("head") != root.get("predecessor_head") {
+            return Err(format!("predecessor: {predecessor} has another head than the one this release names"));
+        }
+        after = format!(", after release {predecessor}");
+    }
+
+    let public = if withheld.is_empty() { String::new() } else { format!(", a public copy that withholds {}", withheld.len()) };
+    Ok(format!("verified release {id}: {} members, {} snapshots, {} runtime attested{public}, head {head}{after}", listed.len(), snaps.len(), attested.len()))
 }
 
 /// The requirement files the root lists, by path and text.
@@ -193,16 +289,24 @@ pub fn trace(dir: &Path, identity: &str) -> Result<String, String> {
     let files = requirements(&dir, &root);
     let (ledger_path, ledger) = files.iter().find(|(_, t)| t.lines().any(|l| l.starts_with(&format!("identity: `{ledger_id}`"))))
         .ok_or(format!("trace: the package holds no ledger {ledger_id}"))?;
-    let (log_path, log) = files.iter().find(|(_, t)| t.lines().any(|l| l.starts_with("identity: ") && l.contains(&format!("· ledger `{ledger_id}`"))))
-        .ok_or(format!("trace: the package holds no decision log for {ledger_id}"))?;
-    out.push(format!("  from the ledger {ledger_id}, {ledger_path}, confirmed in {log_path}"));
+    let public = dir.join("withheld.json").exists();
+    let log = files.iter().find(|(_, t)| t.lines().any(|l| l.starts_with("identity: ") && l.contains(&format!("· ledger `{ledger_id}`"))));
+    match (log, public) {
+        (Some((log_path, _)), _) => out.push(format!("  from the ledger {ledger_id}, {ledger_path}, confirmed in {log_path}")),
+        (None, true) => out.push(format!("  from the ledger {ledger_id}, {ledger_path}; this public copy withholds its decision log")),
+        (None, false) => return Err(format!("trace: the package holds no decision log for {ledger_id}")),
+    }
     for a in prov.get("answers").map(Value::list).unwrap_or(&[]) {
         let q = a.get("question").and_then(Value::as_str).unwrap_or("");
         let d = a.get("digest").and_then(Value::as_str).unwrap_or("");
         let heading = ledger.lines().find(|l| l.starts_with('#') && l.trim_start_matches('#').trim_start().starts_with(&format!("{q} · ")))
             .map(|l| l.trim_start_matches('#').trim()).ok_or(format!("trace: the ledger asks no question {q}"))?;
-        let e = entry(log, q, d).ok_or(format!("trace: no entry in the decision log confirms answer {d} to {q}"))?;
         out.push(format!("  {heading}"));
+        let Some((_, log)) = log else {
+            out.push(format!("    answer {}…, its confirmation withheld", &d[..12]));
+            continue;
+        };
+        let e = entry(log, q, d).ok_or(format!("trace: no entry in the decision log confirms answer {d} to {q}"))?;
         out.push(format!("    answer {}…, confirmed by {} ({}, {})", &d[..12], field(&e, "confirmed_by").unwrap_or("nobody named"),
                          field(&e, "confirmation").unwrap_or("?"), field(&e, "origin").unwrap_or("?")));
         if let Some(said) = field(&e, "designer_said") {
