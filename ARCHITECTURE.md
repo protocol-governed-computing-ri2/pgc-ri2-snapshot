@@ -83,6 +83,12 @@ The same answers serve a web page on `127.0.0.1`. The page answers GET requests 
 from the network, and runs no script. Each page is built from declared reads, and `?json` shows the
 answers it used.
 
+**The inspector verifies a release package before anyone reads it.** `inspect --release` checks
+the package's identity, the digest of every member, that the package holds no file its root leaves
+out, each snapshot with acceptance checks 1 to 5, the chain from the head, and the list of changed
+artifacts (`src/release.rs`). An evidence member is digested on its determinative part, so a rebuild
+gives the same identity. The design is `pgc-ri2-transformation/doc/RELEASE_PACKAGE.md`.
+
 ## 6. One condition language, two readers
 
 A constitution states each rule that spans artifacts as a condition. A domain states its rules and

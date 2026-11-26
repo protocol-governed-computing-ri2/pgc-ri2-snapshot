@@ -42,6 +42,7 @@ $I $S platform::PBRO_ARTIFACTS_BY_KIND kind=authority
 $I $S --evidence ../evidence platform::PBRO_DETERMINATIONS_ABOUT identity=platform::PPNP_LOCAL_UNSIGNED
 $I $S --show platform::PPAU_OWNER
 $I $S --evidence ../evidence --serve
+$I --release <release package>
 ```
 
 | Command | Does |
@@ -50,6 +51,7 @@ $I $S --evidence ../evidence --serve
 | `<read> <input>=<value>` | Answers one declared read, in canonical form |
 | `--show <identity>` | Prints one leaf, indented for people |
 | `--serve` | Serves the same answers as a web page on `127.0.0.1:7878`. Add `--port <n>` to choose another |
+| `--release <package>` | Verifies a release package: its identity, every member's digest, that it holds nothing unlisted, each snapshot and the chain, and `changed`. It writes nothing |
 
 Each prints its answer and exits 0, or prints `refused:` and the reason and exits 1. The inspector
 opens a snapshot only after acceptance checks 1 to 5 pass, and refuses any question the snapshot

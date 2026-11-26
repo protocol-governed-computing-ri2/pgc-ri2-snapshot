@@ -4,7 +4,10 @@
 //! canonical form, or the refusal. `--reads` lists the declared reads. `--show <name>` prints one
 //! leaf indented for people. `--serve [--port <n>]` serves the answers as a web page on 127.0.0.1.
 //! Every form opens the snapshot only after acceptance checks 1 to 5 pass.
+//!
+//! `inspect --release <package>` verifies a release package and writes nothing (`release.rs`).
 
+mod release;
 mod web;
 
 use std::path::Path;
@@ -15,7 +18,8 @@ use pgc_ri2_snapshot_inspector::{canonical_text, pretty, Inputs, Snapshot};
 const USAGE: &str = "usage: inspect <snapshot-dir> [--evidence <dir>] <read> [<input>=<value> ...]
        inspect <snapshot-dir> [--evidence <dir>] --reads
        inspect <snapshot-dir> [--evidence <dir>] --serve [--port <n>]
-       inspect <snapshot-dir> --show <leaf-name>";
+       inspect <snapshot-dir> --show <leaf-name>
+       inspect --release <package>";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -28,6 +32,15 @@ fn refuse(why: &str) -> i32 {
 }
 
 fn run(a: &[&str]) -> i32 {
+    if let ["--release", package] = a {
+        return match release::verify(Path::new(package)) {
+            Ok(line) => {
+                println!("{line}");
+                0
+            }
+            Err(why) => refuse(&format!("release {package}: {why}")),
+        };
+    }
     let [dir, rest @ ..] = a else {
         eprintln!("{USAGE}");
         return 2;
