@@ -79,6 +79,13 @@ the snapshot's own read operations (`PBRO_*`) declares it, and refuses every oth
 platform decides what anyone may learn about it**, and the inspector holds no query of its own. It
 never asks a running platform, and construction and execution never need it running.
 
+**It reads the sealed snapshot because a sealed snapshot never changes.** The snapshot is named by
+its content and describes itself, so a question about it has one answer, whoever asks and whenever.
+The genesis declares this read surface: its profile says `reach: local_read_tool_on_same_host` and
+`openness: operator_only`, and its read operations read the snapshot's projections (`5b`). The
+inspector implements that surface and adds no inspection boundary (`5a`). A later runtime port
+would serve the same declared reads, for live state only.
+
 The same answers serve a web page on `127.0.0.1`. The page answers GET requests only, loads nothing
 from the network, and runs no script. Each page is built from declared reads, and `?json` shows the
 answers it used.
@@ -86,7 +93,7 @@ answers it used.
 **The inspector verifies a release package before anyone reads it.** `inspect --release` checks
 the package's identity, the digest of every member, that the package holds no file its root leaves
 out, each snapshot with acceptance checks 1 to 5, the chain from the head, and the list of changed
-artifacts (`src/release.rs`). An evidence member is digested on its determinative part, so a rebuild
+artifacts, and each predecessor release beside it, down the chain (`src/release.rs`). An evidence member is digested on its determinative part, so a rebuild
 gives the same identity. `--trace <identity>` then reads the artifact's provenance in the head, and
 finds each question in the packaged ledger and the entry that confirmed each answer in the packaged
 decision log, each by the identity its header declares. The design is
@@ -158,7 +165,6 @@ crates/
     inspector/          crate pgc-ri2-snapshot-inspector, binary inspect
         lib.rs          the declared reads
         web.rs          the local web page
-doc/INSPECTOR_PLAN.md   why the inspector reads the sealed snapshot directly
 ```
 
 ## 10. Rules this repo enforces
@@ -186,6 +192,5 @@ must fail at the check it targets.
 ## 12. Where the architecture is explained
 
 - `SPECIFICATION.md`: the bytes, for anyone writing a second checker.
-- `doc/INSPECTOR_PLAN.md`: the inspector's design.
 - `pgc-ri2-transformation/doc/CONDITION_LANGUAGE.md`: the condition language.
-- `pgc-ri2-transformation/doc/RI-2_ARCHITECTURE_DISCUSSION.md`: the snapshot in the spine.
+- `pgc-ri2-transformation/doc/DESIGN.md`: the snapshot in the spine.
