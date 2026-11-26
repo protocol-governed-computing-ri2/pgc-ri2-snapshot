@@ -8,7 +8,7 @@ and acceptance. A checker written in any language can reproduce each one from th
 ## 1. The canonical form
 
 The canonical form is the one byte form of a value. Every digest in RI-2 is computed over it, so the
-same meaning always gives the same digest. `platform::PPPJ_CANONICAL_FORM_V0` governs it.
+same meaning always gives the same digest. `platform::PPPJ_CANONICAL_FORM` governs it.
 
 ### 1.1 Values
 
@@ -74,6 +74,12 @@ A snapshot is a two-level Merkle tree: a root over leaves.
 | `projection` | The projection's name, such as `identity_index` | The canonical form of the projection |
 | `component` | The component's identity | The component's bytes, as built |
 
+**Each component the snapshot binds is a component leaf.** A runtime binding names a capability and
+its module's digest, and the leaf takes the capability's identity. A platform side effect names its
+own module in `binding.component`, and the leaf takes the side effect's identity. Construction reads
+each module from the module store it is given, by digest, and refuses to seal one whose bytes
+differ. A component leaf and an artifact leaf may share a name; the root keeps them apart by type.
+
 The `canonical_form` projection adds no leaf: the artifact leaves are the canonical forms.
 
 ### 3.2 Projections
@@ -92,7 +98,7 @@ and for inspection, and appears in no projection (SU-7):
   identity in force takes an address from 1, in sorted order, in the range `identity`. Each word
   the execution plan uses takes an address from 100001, in sorted order, in the range `word`.
 - **`execution_plan`**: a mapping `{debug_log, operations, workflows}`, every name written as its
-  address and `0` for none (`platform::PPPJ_EXECUTION_PLAN_V0` gives its fields). `debug_log` names
+  address and `0` for none (`platform::PPPJ_EXECUTION_PLAN` gives its fields). `debug_log` names
   the debug log in force and the lines it keeps. Each operation lists the actors its namespace
   declares. Module digests stay as written. The runtime checks the plan's structure before it runs
   anything, and refuses a plan that fails the check.
@@ -132,8 +138,8 @@ artifact declares. That name is also the stem of the artifact's authored file:
 ```
 
 `<KIND>` is the artifact's kind in capitals, so the leaves of one kind sit together. For example,
-the leaf of `platform::PPCN_SNAPSHOT_V0`, a `platform_constitution`, is
-`artifacts/platform/PLATFORM_CONSTITUTION/PPCN_SNAPSHOT_V0.json`. A namespace and a kind hold
+the leaf of `platform::PPCN_SNAPSHOT`, a `platform_constitution`, is
+`artifacts/platform/PLATFORM_CONSTITUTION/PPCN_SNAPSHOT.json`. A namespace and a kind hold
 lowercase letters, digits and underscores, and a name holds capitals, digits and underscores, so no
 path can leave the folder.
 
@@ -165,6 +171,30 @@ Acceptance trusts no recorded value. It refuses the snapshot whole at the first 
    - `integrity_recomputed_from_constituent_bytes` holds through checks 1 to 5.
    - `composition_conformance_rules_pass`: a checker runs the composition rules again over every
      artifact leaf, with the snapshot's own policy leaves as the closure.
+   - `signed_manifest_verified_by_every_node`: the snapshot carries the operator's signature over
+     its identity, made by the key the verifier trusts (§5).
+
+   Acceptance also checks that each component the snapshot binds in force is a component leaf whose
+   digest is the module digest its binding names. The runtime loads modules only from these leaves.
 
    Acceptance refuses a snapshot whose profile names a check it cannot perform. It reports the
    items the profile lists as `pending`.
+
+## 5. The signature
+
+A profile whose `genesis_discharge.discharged_by` names `signed_manifest_verified_by_every_node`
+has the operator sign every snapshot that claims it, and every node verify the signature before it
+runs anything.
+
+- **Where it lives.** The signature covers the identity, so it sits outside the snapshot, in the
+  store beside it: `<store>/signatures/<identity>.json`. Check 3 is unchanged.
+- **What it holds.** The canonical JSON mapping `{"identity", "key", "signature"}`. `identity` is
+  the snapshot's identity. `key` is the operator's Ed25519 public key, as 64 lowercase hex
+  characters. `signature` is the Ed25519 signature (RFC 8032) over the identity's 64 ASCII hex
+  characters, as 128 lowercase hex characters.
+- **How a verifier checks it.** The verifier names the public key it trusts. It refuses a snapshot
+  with no signature, a signature over another identity, a signature by another key, and a signature
+  that does not hold.
+- **The private key.** It stays in a file of its own, outside every snapshot, ledger and record.
+  Ed25519 signs deterministically, so signing a snapshot again with the same key gives the same
+  bytes. A new key needs no new profile, and leaves every snapshot identity as it was.

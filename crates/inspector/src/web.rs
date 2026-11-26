@@ -374,13 +374,13 @@ mod tests {
 
     #[test]
     fn identities_become_links() {
-        assert_eq!(linked("x platform::PPCN_A_V0, y"), "x <a href=\"/artifact/platform::PPCN_A_V0\">platform::PPCN_A_V0</a>, y");
+        assert_eq!(linked("x platform::PPCN_A, y"), "x <a href=\"/artifact/platform::PPCN_A\">platform::PPCN_A</a>, y");
         assert_eq!(linked("a<b"), "a&lt;b");
     }
 
     #[test]
     fn decode_reads_percent_escapes() {
-        assert_eq!(decode("platform%3A%3APPCN_A_V0"), "platform::PPCN_A_V0");
+        assert_eq!(decode("platform%3A%3APPCN_A"), "platform::PPCN_A");
     }
 }
 

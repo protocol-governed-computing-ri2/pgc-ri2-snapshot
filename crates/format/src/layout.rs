@@ -40,13 +40,13 @@ mod tests {
     #[test]
     fn paths_follow_names() {
         assert_eq!(
-            leaf_path("artifact", "platform::PPCN_SNAPSHOT_V0", Some("platform_constitution")).unwrap(),
-            PathBuf::from("artifacts/platform/PLATFORM_CONSTITUTION/PPCN_SNAPSHOT_V0.json")
+            leaf_path("artifact", "platform::PPCN_SNAPSHOT", Some("platform_constitution")).unwrap(),
+            PathBuf::from("artifacts/platform/PLATFORM_CONSTITUTION/PPCN_SNAPSHOT.json")
         );
         assert_eq!(leaf_path("projection", "identity_index", None).unwrap(), PathBuf::from("projections/identity_index.json"));
-        assert!(leaf_path("artifact", "platform::PBPL_X_V0", None).is_err());
+        assert!(leaf_path("artifact", "platform::PBPL_X", None).is_err());
         assert!(leaf_path("artifact", "../x", Some("placement")).is_err());
-        assert!(leaf_path("artifact", "platform::PBPL_X_V0", Some("../x")).is_err());
+        assert!(leaf_path("artifact", "platform::PBPL_X", Some("../x")).is_err());
         assert!(leaf_path("projection", "Kind/Index", None).is_err());
     }
 }
