@@ -5,6 +5,7 @@
 pub mod accept;
 pub mod canonical;
 pub mod layout;
+pub mod signature;
 pub mod value;
 
 pub use accept::FORMAT;

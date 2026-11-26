@@ -171,9 +171,30 @@ Acceptance trusts no recorded value. It refuses the snapshot whole at the first 
    - `integrity_recomputed_from_constituent_bytes` holds through checks 1 to 5.
    - `composition_conformance_rules_pass`: a checker runs the composition rules again over every
      artifact leaf, with the snapshot's own policy leaves as the closure.
+   - `signed_manifest_verified_by_every_node`: the snapshot carries the operator's signature over
+     its identity, made by the key the verifier trusts (§5).
 
    Acceptance also checks that each component the snapshot binds in force is a component leaf whose
    digest is the module digest its binding names. The runtime loads modules only from these leaves.
 
    Acceptance refuses a snapshot whose profile names a check it cannot perform. It reports the
    items the profile lists as `pending`.
+
+## 5. The signature
+
+A profile whose `genesis_discharge.discharged_by` names `signed_manifest_verified_by_every_node`
+has the operator sign every snapshot that claims it, and every node verify the signature before it
+runs anything.
+
+- **Where it lives.** The signature covers the identity, so it sits outside the snapshot, in the
+  store beside it: `<store>/signatures/<identity>.json`. Check 3 is unchanged.
+- **What it holds.** The canonical JSON mapping `{"identity", "key", "signature"}`. `identity` is
+  the snapshot's identity. `key` is the operator's Ed25519 public key, as 64 lowercase hex
+  characters. `signature` is the Ed25519 signature (RFC 8032) over the identity's 64 ASCII hex
+  characters, as 128 lowercase hex characters.
+- **How a verifier checks it.** The verifier names the public key it trusts. It refuses a snapshot
+  with no signature, a signature over another identity, a signature by another key, and a signature
+  that does not hold.
+- **The private key.** It stays in a file of its own, outside every snapshot, ledger and record.
+  Ed25519 signs deterministically, so signing a snapshot again with the same key gives the same
+  bytes. A new key needs no new profile, and leaves every snapshot identity as it was.

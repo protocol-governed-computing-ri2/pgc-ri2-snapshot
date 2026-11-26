@@ -8,3 +8,7 @@ publish = false
 [dependencies]
 # Declared need: every digest in RI-2 is SHA-256 over canonical bytes (SPECIFICATION.md §2).
 sha2 = "0.10"
+# Declared need: a profile whose genesis discharge names a signed manifest (platform ledger A-7,
+# A-15) has the operator sign each snapshot identity, and every node verify it. Ed25519 is the
+# signature; the standard library has none.
+ed25519-dalek = { version = "2.2", default-features = false, features = ["std", "zeroize"] }
