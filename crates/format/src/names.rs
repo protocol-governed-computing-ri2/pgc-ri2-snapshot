@@ -4,7 +4,8 @@
 //!
 //! A release name is `<system>.<n>` for a platform, or `<domain>.<m>@<platform>.<n>` for a domain
 //! on a platform. A seal's name adds the part it sealed: `local_unsigned.0:policy`,
-//! `address_book.0@local_unsigned.0:binding`. A name with any release number 0 is development.
+//! `address_book.0@local_unsigned.0:binding`. A domain's release number is its change request's
+//! number. A name on a platform at release 0 is development.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -41,10 +42,20 @@ fn release(s: &str) -> Result<Release, String> {
     Ok(Release { system: system.into(), number: n.parse().map_err(|_| format!("{s}: the release number is too large"))? })
 }
 
-/// Read a release name: `<system>.<n>` or `<domain>.<m>@<platform>.<n>`.
+/// The folder that holds a platform release's own seals, beside its domains' folders.
+pub const GENESIS: &str = "genesis";
+
+/// Read a release name: `<system>.<n>` or `<domain>.<m>@<platform>.<n>`. A domain may not be named
+/// `genesis`, since that folder holds its platform's own seals.
 pub fn parse_release(s: &str) -> Result<(Release, Option<Release>), String> {
     match s.split_once('@') {
-        Some((own, platform)) => Ok((release(own)?, Some(release(platform)?))),
+        Some((own, platform)) => {
+            let own = release(own)?;
+            if own.system == GENESIS {
+                return Err(format!("{s}: a domain may not be named {GENESIS}, which holds its platform's own seals"));
+            }
+            Ok((own, Some(release(platform)?)))
+        }
         None => Ok((release(s)?, None)),
     }
 }
@@ -59,22 +70,24 @@ pub fn parse(name: &str) -> Result<Name, String> {
     Ok(Name { own, platform, part: part.into() })
 }
 
-/// The folder a seal's name gives, relative to the store: `<platform>.<n>/<part>/` for a genesis
-/// seal, and `<platform>.<n>/<domain>.<m>/<part>/` for a domain seal.
+/// The folder a seal's name gives, relative to the store: `<platform>.<n>/genesis/<part>/` for a
+/// genesis seal, and `<platform>.<n>/<domain>.<m>/<part>/` for a domain seal. Each child of a
+/// platform release's folder holds one system's seals.
 pub fn folder(name: &str) -> Result<PathBuf, String> {
     let n = parse(name)?;
     let r = |x: &Release| format!("{}.{}", x.system, x.number);
     Ok(match &n.platform {
-        None => PathBuf::from(r(&n.own)).join(&n.part),
+        None => PathBuf::from(r(&n.own)).join(GENESIS).join(&n.part),
         Some(p) => PathBuf::from(r(p)).join(r(&n.own)).join(&n.part),
     })
 }
 
-/// A name is development while any release number in it is 0. Rebuilding replaces a development
-/// snapshot. A name whose every number is 1 or more binds one identity forever.
+/// A name is development while its platform is at release 0: a genesis `<platform>.0`, or any
+/// domain on one. Rebuilding replaces a development snapshot. Every other name binds one identity
+/// forever, so a change to a domain on a released platform takes a new change request.
 pub fn development(name: &str) -> Result<bool, String> {
     let n = parse(name)?;
-    Ok(n.own.number == 0 || n.platform.is_some_and(|p| p.number == 0))
+    Ok(n.platform.as_ref().unwrap_or(&n.own).number == 0)
 }
 
 /// The store a snapshot folder sits in: the folder with the path its name gives taken off the end.
@@ -147,7 +160,8 @@ mod tests {
 
     #[test]
     fn names_give_folders() {
-        assert_eq!(folder("local_unsigned.0:policy").unwrap(), PathBuf::from("local_unsigned.0/policy"));
+        assert_eq!(folder("local_unsigned.0:policy").unwrap(), PathBuf::from("local_unsigned.0/genesis/policy"));
+        assert!(folder("genesis.1@local_unsigned.0:policy").is_err());
         assert_eq!(folder("address_book.3@local_unsigned.1:binding").unwrap(), PathBuf::from("local_unsigned.1/address_book.3/binding"));
         assert!(folder("address_book.3@local_unsigned.1").is_err());
         assert!(folder("Address.1:policy").is_err());
@@ -155,7 +169,10 @@ mod tests {
         assert!(folder("a.1:other").is_err());
         assert!(development("address_book.3@local_unsigned.0:policy").unwrap());
         assert!(!development("address_book.3@local_unsigned.1:policy").unwrap());
-        assert_eq!(store_of(Path::new("/s/local_unsigned.0/policy"), "local_unsigned.0:policy").unwrap(), PathBuf::from("/s"));
-        assert!(store_of(Path::new("/s/other/policy"), "local_unsigned.0:policy").is_err());
+        assert!(!development("address_book.0@local_unsigned.1:policy").unwrap());
+        assert!(development("local_unsigned.0:policy").unwrap());
+        assert!(!development("local_unsigned.1:policy").unwrap());
+        assert_eq!(store_of(Path::new("/s/local_unsigned.0/genesis/policy"), "local_unsigned.0:policy").unwrap(), PathBuf::from("/s"));
+        assert!(store_of(Path::new("/s/local_unsigned.0/policy"), "local_unsigned.0:policy").is_err());
     }
 }

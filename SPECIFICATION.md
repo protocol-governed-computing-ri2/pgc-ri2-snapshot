@@ -151,7 +151,7 @@ artifact declares. That name is also the stem of the artifact's authored file:
 
 ```text
 <store>/names.json                          each name, bound to its identity
-<store>/<platform>.<n>/<part>/              a genesis seal
+<store>/<platform>.<n>/genesis/<part>/      a genesis seal
 <store>/<platform>.<n>/<domain>.<m>/<part>/ a domain seal, holding:
   root.json                                 the root's bytes
   artifacts/<namespace>/<KIND>/<NAME>.json  each artifact leaf, by its kind and identity
@@ -178,15 +178,19 @@ leaves nothing behind.
 ### 3.5 Names
 
 **A snapshot carries a name for people and its identity for machines** (D42). A release name is
-`<platform>.<n>` for a platform, or `<domain>.<m>@<platform>.<n>` for a domain on a platform. Each
-number counts that system's releases. A seal's name adds the part it seals: `local_unsigned.0:policy`,
-`address_book.0@local_unsigned.0:binding`. A proposal names its release, and each seal adds the
+`<platform>.<n>` for a platform, or `<domain>.<m>@<platform>.<n>` for a domain on a platform. A
+platform number counts that platform's releases. A domain number is the change request the release
+builds: `0` for the full ledger, `n` for `CR_n`. A seal's name adds the part it seals:
+`local_unsigned.0:policy`, `address_book.0@local_unsigned.0:binding`. A proposal names its release, and each seal adds the
 first part it changes.
 
+**Each child of a platform release's folder holds one system's seals.** `genesis/` holds the
+platform's own, and `<domain>.<m>/` each domain's. So no domain may be named `genesis`.
+
 **The store's names index binds each name to one identity.** `names.json` is a canonical list of
-`{identity, name}`, sorted by name. A name with any release number 0 is development: sealing it
-again with other content replaces its folder and its identity. A name whose every number is 1 or
-more binds one identity forever, and construction refuses a second.
+`{identity, name}`, sorted by name. A name on a platform at release 0 is development: sealing it
+again with other content replaces its folder and its identity. A name on a released platform binds
+one identity forever, and construction refuses a second.
 
 ## 4. Acceptance
 
