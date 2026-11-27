@@ -151,13 +151,22 @@ artifact declares. That name is also the stem of the artifact's authored file:
 
 ```text
 <store>/names.json                          each name, bound to its identity
-<store>/<platform>.<n>/genesis/<part>/      a genesis seal
-<store>/<platform>.<n>/<domain>.<m>/<part>/ a domain seal, holding:
-  root.json                                 the root's bytes
-  artifacts/<namespace>/<KIND>/<NAME>.json  each artifact leaf, by its kind and identity
-  projections/<name>.json                   each projection leaf, named by its projection
-  components/<namespace>/<NAME>.wasm        each component leaf, named by its identity
+<store>/<platform>.<n>/genesis/             the platform release's folder
+<store>/<platform>.<n>/<domain>.<m>/        a domain release's folder, each holding:
+  artifacts/<namespace>/<KIND>/<NAME>.json  each artifact leaf it stores, by its kind and identity
+  components/<namespace>/<NAME>.wasm        each component leaf it stores, named by its identity
+  <part>/                                   one seal of the release, holding:
+    root.json                               the root's bytes
+    projections/<name>.json                 each projection leaf, named by its projection
 ```
+
+**Each artifact and component is stored once** (D43). A seal's projections belong to it and sit in
+its folder. Its artifact and component leaves sit in a release folder, which the release's seals
+share. A seal stores a leaf in its own release folder only when no release folder down its
+baseline chain holds the same bytes. Acceptance finds a leaf the same way: in the seal's own
+release folder first, then in the release folder of each seal down its baseline chain, through the
+store's names index, until the bytes match the listed digest. A seal folder therefore needs its
+store; a release package carries its chain and its own names index, so it stands alone.
 
 `<KIND>` is the artifact's kind in capitals, so the leaves of one kind sit together. For example,
 the leaf of `platform::PPCN_SNAPSHOT`, a `platform_constitution`, is
@@ -172,8 +181,9 @@ trusts only the digest it recomputes from the bytes.
 an operating system or an editor keeps, such as `.DS_Store`. No leaf path starts with `.`, and
 nothing reads a file the root does not list, so acceptance passes over hidden files.
 
-Sealing writes the folder under a temporary name and renames it when complete, so a failed seal
-leaves nothing behind.
+Sealing writes the seal's folder under a temporary name and renames it when complete. It writes
+the leaves it stores into the release folder first, so a seal never names a leaf that is not on
+disk. A development seal that replaces another removes the leaves only the replaced seal listed.
 
 ### 3.5 Names
 
@@ -200,11 +210,13 @@ Acceptance trusts no recorded value. It refuses the snapshot whole at the first 
    the store's names index binds the name to the digest of `root.json`. `root.json` is canonical.
    Its members are sorted and distinct, each member's parts are in order and distinct, no part is
    empty, and each part's digest equals the digest of its leaf entries.
-2. **Integrity.** Each listed leaf exists at the path its type and name give (§3.4), its digest
-   equals its listed digest, and its bytes are canonical, except a component's. An artifact leaf
+2. **Integrity.** Each listed leaf exists at the path its type and name give, in the seal's folder
+   for a projection and in a release folder down its chain for an artifact or a component (§3.4),
+   its digest equals its listed digest, and its bytes are canonical, except a component's. An artifact leaf
    declares the identity and the kind it is listed under.
-3. **Totality.** The folder holds `root.json` and the listed leaves, and nothing else apart from
-   hidden files (§3.4).
+3. **Totality.** The seal's folder holds `root.json` and its listed projections, and its release
+   folder holds only artifacts and components that a seal of the release lists with those bytes,
+   apart from hidden files (§3.4).
 4. **Claimed profile.** The claimed profile is an artifact leaf of kind `platform_profile`.
 5. **Store index.** The store index lists exactly the other leaves, with their sizes and types.
 6. **What the profile requires.** Each projection the claimed profile selects is a projection leaf.

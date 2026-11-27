@@ -55,7 +55,7 @@ Everything RI-2 names by digest rests on one rule: **the same meaning always giv
 | **Root** | `root.json`, which lists each member's parts and each projection, and describes the snapshot. Only a snapshot whose every member holds all three parts runs |
 | **Identity** | The digest of the root's bytes. It covers every leaf and the self-description |
 | **Name** | A name for people, such as `address_book.0@local_unsigned.0:binding`. The store's `names.json` binds each name to one identity (D42) |
-| **Layout** | A folder named by the name, `<platform>.<n>/genesis/<part>/` or `<platform>.<n>/<domain>.<m>/<part>/`, holding `root.json`, `artifacts/<namespace>/<KIND>/<NAME>.json`, `projections/` and `components/` |
+| **Layout** | A release folder, `<platform>.<n>/genesis/` or `<platform>.<n>/<domain>.<m>/`, stores each artifact and component once, in `artifacts/<namespace>/<KIND>/<NAME>.json` and `components/` (D43). Each seal is a folder in it named by its part, holding `root.json` and `projections/`. A leaf the release does not store sits in a release folder down the seal's baseline chain |
 
 `SPECIFICATION.md` fixes each one byte for byte. A checker written in any language can reproduce a
 snapshot's identity from that document alone.
