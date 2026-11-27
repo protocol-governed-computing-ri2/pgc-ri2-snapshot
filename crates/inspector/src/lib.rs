@@ -170,6 +170,66 @@ impl Snapshot {
             .unwrap_or_default()
     }
 
+    /// Every operation of one system, found by reference from its workflow, one row each: the
+    /// intent it runs, the ingress and egress that name that intent, the contracts its steps go
+    /// through in order, the capabilities that realize them, the bindings of those capabilities, the
+    /// events it announces. An empty list is an absence the ledger decided. Beside the rows: each
+    /// artifact of these kinds in the system that no workflow reaches, and for each column the ledger
+    /// questions its artifacts answer, which are the questions that decide a column's absences.
+    fn operations(&self, system: &str) -> (Vec<Value>, Vec<Value>, Value) {
+        let own = |id: &String| id.split_once("::").is_some_and(|(ns, _)| ns == system);
+        let decl = |id: &str| self.artifacts.get(id).and_then(|a| a.get("declaration"));
+        let field = |id: &str, f: &str| decl(id).and_then(|d| d.str_at(&[f])).map(String::from);
+        let naming = |kinds: &[&str], f: &str, targets: &[String]| -> Vec<String> {
+            kinds.iter().flat_map(|k| self.of_kind(k)).filter(|i| field(i, f).is_some_and(|t| targets.contains(&t))).collect()
+        };
+        let mut rows = Vec::new();
+        let mut reached: BTreeSet<String> = BTreeSet::new();
+        for wf in self.of_kind("workflow").into_iter().filter(own) {
+            let intent = field(&wf, "intent").unwrap_or_default();
+            let steps: Vec<String> = decl(&wf).and_then(|d| d.get("steps")).map(Value::list).unwrap_or(&[]).iter()
+                .filter_map(|st| st.str_at(&["contract"]).map(String::from)).collect();
+            let capabilities = naming(&["domain_capability_side_effect", "domain_capability_transform"], "realizes", &steps);
+            let bindings = naming(&["domain_execution_runtime_binding"], "capability", &capabilities);
+            let ingress = naming(&["transport_ingress"], "intent", &[intent.clone()]);
+            let egress = naming(&["transport_egress"], "intent", &[intent.clone()]);
+            let announces: Vec<String> = decl(&wf).and_then(|d| d.get("announces")).map(|l| l.strs().into_iter().map(String::from).collect()).unwrap_or_default();
+            for x in [vec![wf.clone(), intent.clone()], ingress.clone(), egress.clone(), steps.clone(), capabilities.clone(), bindings.clone(), announces.clone()].concat() {
+                reached.insert(x);
+            }
+            let list = |v: Vec<String>| Value::List(v.into_iter().map(|x| s(&x)).collect());
+            rows.push(map(vec![
+                ("workflow", s(&wf)),
+                ("intent", s(&intent)),
+                ("ingress", list(ingress)),
+                ("egress", list(egress)),
+                ("steps", list(steps)),
+                ("capabilities", list(capabilities)),
+                ("bindings", list(bindings)),
+                ("announces", list(announces)),
+            ]));
+        }
+        let kinds = ["intent", "transport_ingress", "transport_egress", "capability_contract", "domain_capability_side_effect",
+                     "domain_capability_transform", "domain_execution_runtime_binding", "domain_event"];
+        let unreached = kinds.iter().flat_map(|k| self.of_kind(k)).filter(|i| own(i) && !reached.contains(i)).map(|i| s(&i)).collect();
+        let columns: [(&str, &[&str]); 8] = [
+            ("workflow", &["workflow"]), ("intent", &["intent"]), ("ingress", &["transport_ingress"]), ("egress", &["transport_egress"]),
+            ("steps", &["capability_contract"]), ("capabilities", &["domain_capability_side_effect", "domain_capability_transform"]),
+            ("bindings", &["domain_execution_runtime_binding"]), ("announces", &["domain_event"]),
+        ];
+        let mut decided = Map::default();
+        for (column, kinds) in columns {
+            let mut questions: BTreeSet<String> = BTreeSet::new();
+            for i in kinds.iter().flat_map(|k| self.of_kind(k)).filter(own) {
+                for q in decl(&i).and_then(|d| d.at(&["provenance", "answers"])).map(Value::list).unwrap_or(&[]).iter().filter_map(|a| a.str_at(&["question"])) {
+                    questions.insert(q.to_string());
+                }
+            }
+            decided.insert(column.to_string(), Value::List(questions.into_iter().map(|q| s(&q)).collect()));
+        }
+        (rows, unreached, Value::Map(decided))
+    }
+
     /// Answer one declared read.
     pub fn answer(&self, read: &str, inputs: &Inputs) -> Result<Value, String> {
         let d = self.reads().into_iter().find(|(id, _)| *id == read).map(|(_, d)| d)
@@ -286,6 +346,16 @@ impl Snapshot {
                         }
                         Value::Map(entry)
                     }).collect())
+                }
+                "operations" | "unreached" | "decided_by" => {
+                    need("kind_index")?;
+                    need("canonical_form")?;
+                    let (operations, unreached, decided_by) = self.operations(input("system")?);
+                    match field.as_str() {
+                        "operations" => Value::List(operations),
+                        "unreached" => Value::List(unreached),
+                        _ => decided_by,
+                    }
                 }
                 "snapshot" => s(&self.identity),
                 "claimed_profile" => s(&self.claimed),

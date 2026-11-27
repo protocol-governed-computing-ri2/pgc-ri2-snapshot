@@ -6,6 +6,7 @@
 //! nothing a read cannot answer. Add `?json` to any page to see the answers it used. The page loads
 //! nothing from the network and runs no script.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 
@@ -94,6 +95,7 @@ fn route(snap: &Snapshot, target: &str) -> (&'static str, &'static str, String) 
     let built = match path.as_str() {
         "/" => page.overview(),
         "/kinds" => page.kinds(),
+        "/operations" => page.operations(),
         p => match p.split_once('/').map(|(_, r)| r).and_then(|r| r.split_once('/')) {
             Some(("kind", k)) => page.kind(k),
             Some(("artifact", id)) => page.artifact(id),
@@ -158,7 +160,7 @@ fn linked(text: &str) -> String {
 fn layout(title: &str, body: &str) -> String {
     format!(
         "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">\
-<title>{t} · inspect</title><style>{css}</style></head><body><header><a href=\"/\">Snapshot</a> · <a href=\"/kinds\">Kinds map</a></header>\
+<title>{t} · inspect</title><style>{css}</style></head><body><header><a href=\"/\">Snapshot</a> · <a href=\"/kinds\">Kinds map</a> · <a href=\"/operations\">Operations</a></header>\
 <main><h1>{t}</h1>{body}</main></body></html>",
         t = esc(title),
         css = CSS
@@ -209,6 +211,60 @@ impl Page<'_> {
         let profile = self.artifact_read(&claimed)?;
         let vocab = profile.str_at(&["declaration", "refers_to", "kind_vocabulary"]).ok_or("the claimed profile names no kind vocabulary")?.to_string();
         Ok(self.artifact_read(&vocab)?.get("declaration").cloned().unwrap_or(Value::List(vec![])))
+    }
+
+    /// One table per system: a row per workflow, a column per kind, each cell the artifacts the
+    /// workflow reaches by reference, and a dash where the ledger decided there are none.
+    fn operations(&mut self) -> Result<(String, String), String> {
+        let mut systems: Vec<String> = Vec::new();
+        for wf in self.identities("workflow")? {
+            let ns = wf.split_once("::").map(|(n, _)| n.to_string()).unwrap_or_default();
+            if !systems.contains(&ns) {
+                systems.push(ns);
+            }
+        }
+        let short = |id: &str| format!("<a href=\"/artifact/{0}\"><code>{1}</code></a>", esc(id), esc(id.split_once("::").map(|(_, n)| n).unwrap_or(id)));
+        let cell = |v: Option<&Value>| {
+            let ids = v.map(|l| l.strs()).unwrap_or_default();
+            if ids.is_empty() { "<span class=muted>—</span>".to_string() } else { ids.iter().map(|i| short(i)).collect::<Vec<_>>().join("<br>") }
+        };
+        let mut body = String::from("<p class=muted>Each row is one operation, found from its workflow by reference: the intent it runs, the ingress and egress that name that intent, the contracts its steps go through, the capabilities that realize them, their bindings and the events it announces. A dash is an absence the ledger decided; under each heading are the ledger questions that decide that column. Law N1 makes each name mirror the reference behind it.</p>");
+        if systems.is_empty() {
+            body.push_str("<p>This snapshot holds no workflow.</p>");
+        }
+        for sys in systems {
+            let a = self.ask(&["operations", "unreached", "decided_by"], &[("system", &sys)])?;
+            let rows = a.get("operations").map(|l| l.list().to_vec()).unwrap_or_default();
+            let head = |label: &str, column: &str| format!("<th>{label}<br><span class=muted>{}</span></th>",
+                esc(&a.at(&["decided_by", column]).map(|l| l.strs().join(", ")).unwrap_or_default()));
+            body.push_str(&format!("<h2>{}</h2><table><tr>{}{}{}{}{}{}{}{}</tr>", esc(&sys),
+                head("Workflow", "workflow"), head("Intent", "intent"), head("Ingress", "ingress"), head("Egress", "egress"),
+                head("Steps", "steps"), head("Capabilities", "capabilities"), head("Bindings", "bindings"), head("Events", "announces")));
+            let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+            for r in &rows {
+                for f in ["steps", "capabilities"] {
+                    for i in r.get(f).map(|l| l.strs()).unwrap_or_default() {
+                        *seen.entry(i.to_string()).or_default() += 1;
+                    }
+                }
+                body.push_str(&format!(
+                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                    short(r.str_at(&["workflow"]).unwrap_or("")), short(r.str_at(&["intent"]).unwrap_or("")),
+                    cell(r.get("ingress")), cell(r.get("egress")), cell(r.get("steps")), cell(r.get("capabilities")),
+                    cell(r.get("bindings")), cell(r.get("announces"))
+                ));
+            }
+            body.push_str("</table>");
+            let shared: Vec<String> = seen.iter().filter(|(_, n)| **n > 1).map(|(i, n)| format!("{} ({n} operations)", short(i))).collect();
+            if !shared.is_empty() {
+                body.push_str(&format!("<p>Shared by several operations: {}</p>", shared.join(", ")));
+            }
+            let unreached: Vec<String> = a.get("unreached").map(|l| l.strs().into_iter().map(|i| short(i)).collect()).unwrap_or_default();
+            if !unreached.is_empty() {
+                body.push_str(&format!("<p>Reached by no workflow: {}</p>", unreached.join(", ")));
+            }
+        }
+        Ok(("Operations".into(), body))
     }
 
     fn overview(&mut self) -> Result<(String, String), String> {
