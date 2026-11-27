@@ -111,8 +111,9 @@ The root is the snapshot's self-description (SN-5, SN-6). It is a mapping in can
 | Key | Holds |
 |---|---|
 | `format` | `pgc-ri2-snapshot-v1` |
+| `name` | The seal's name (§3.5), such as `address_book.0@local_unsigned.0:policy` |
 | `claimed_profile` | The identity of the platform profile the snapshot claims |
-| `provenance` | `{proposal, baseline, proposed_by, seals}`, from the proposal. `baseline` is the identity of the snapshot the seal builds on, or `none` for the first. `seals` lists each part the seal changed, as `<member>.<part>` |
+| `provenance` | `{proposal, baseline, baseline_name, proposed_by, seals}`, from the proposal. `baseline` is the identity of the snapshot the seal builds on, and `baseline_name` its name, or `none` for the first. `seals` lists each part the seal changed, as `<member>.<part>` |
 | `members` | One `{member, parts}` per system, sorted by member. `parts` holds one `{part, digest, leaves}` per part the member holds, in the order `policy`, `behavior`, `binding` |
 | `projections` | One leaf entry per projection, sorted by name |
 | `integrity` | `{value: sha256_of_these_root_bytes, covers: [this_root, every_part_this_root_lists, every_leaf_this_root_lists]}` |
@@ -141,15 +142,17 @@ digest of its file, so editing prose changes no snapshot identity.
 
 ### 3.4 On disk
 
-A sealed snapshot is a folder named by its identity. In the RI-2 workspace, construction writes it
-to `snapshots/` at the workspace's top, outside every repository. Nobody commits or edits it:
+A sealed snapshot is a folder named by its name (§3.5), in a store. In the RI-2 workspace,
+construction writes it to the store `snapshots/` at the workspace's top, outside every repository. Nobody commits or edits it:
 anyone can rebuild it from the proposal and the lanes, and get the same identity.
 
 **Each leaf's file is named after the leaf's name**, so a person finds a leaf by the identity its
 artifact declares. That name is also the stem of the artifact's authored file:
 
 ```text
-<identity>/
+<store>/names.json                          each name, bound to its identity
+<store>/<platform>.<n>/<part>/              a genesis seal
+<store>/<platform>.<n>/<domain>.<m>/<part>/ a domain seal, holding:
   root.json                                 the root's bytes
   artifacts/<namespace>/<KIND>/<NAME>.json  each artifact leaf, by its kind and identity
   projections/<name>.json                   each projection leaf, named by its projection
@@ -172,11 +175,25 @@ nothing reads a file the root does not list, so acceptance passes over hidden fi
 Sealing writes the folder under a temporary name and renames it when complete, so a failed seal
 leaves nothing behind.
 
+### 3.5 Names
+
+**A snapshot carries a name for people and its identity for machines** (D42). A release name is
+`<platform>.<n>` for a platform, or `<domain>.<m>@<platform>.<n>` for a domain on a platform. Each
+number counts that system's releases. A seal's name adds the part it seals: `local_unsigned.0:policy`,
+`address_book.0@local_unsigned.0:binding`. A proposal names its release, and each seal adds the
+first part it changes.
+
+**The store's names index binds each name to one identity.** `names.json` is a canonical list of
+`{identity, name}`, sorted by name. A name with any release number 0 is development: sealing it
+again with other content replaces its folder and its identity. A name whose every number is 1 or
+more binds one identity forever, and construction refuses a second.
+
 ## 4. Acceptance
 
 Acceptance trusts no recorded value. It refuses the snapshot whole at the first failure (SN-9):
 
-1. **Identity.** The digest of `root.json` equals the folder's name, and `root.json` is canonical.
+1. **Identity.** The root declares a name, the folder's path ends in the path that name gives, and
+   the store's names index binds the name to the digest of `root.json`. `root.json` is canonical.
    Its members are sorted and distinct, each member's parts are in order and distinct, no part is
    empty, and each part's digest equals the digest of its leaf entries.
 2. **Integrity.** Each listed leaf exists at the path its type and name give (§3.4), its digest
@@ -208,7 +225,8 @@ has the operator sign every snapshot that claims it, and every node verify the s
 runs anything.
 
 - **Where it lives.** The signature covers the identity, so it sits outside the snapshot, in the
-  store beside it: `<store>/signatures/<identity>.json`. Check 3 is unchanged.
+  store that holds it: `<store>/signatures/<identity>.json`. The snapshot's name gives the store.
+  Check 3 is unchanged.
 - **What it holds.** The canonical JSON mapping `{"identity", "key", "signature"}`. `identity` is
   the snapshot's identity. `key` is the operator's Ed25519 public key, as 64 lowercase hex
   characters. `signature` is the Ed25519 signature (RFC 8032) over the identity's 64 ASCII hex

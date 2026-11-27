@@ -54,7 +54,8 @@ Everything RI-2 names by digest rests on one rule: **the same meaning always giv
 | **Part** | A member's policy, behavior or binding: its leaves, and the digest of their list (D41) |
 | **Root** | `root.json`, which lists each member's parts and each projection, and describes the snapshot. Only a snapshot whose every member holds all three parts runs |
 | **Identity** | The digest of the root's bytes. It covers every leaf and the self-description |
-| **Layout** | A folder named by the identity: `root.json`, `artifacts/<namespace>/<KIND>/<NAME>.json`, `projections/` |
+| **Name** | A name for people, such as `address_book.0@local_unsigned.0:binding`. The store's `names.json` binds each name to one identity (D42) |
+| **Layout** | A folder named by the name, `<platform>.<n>/<domain>.<m>/<part>/`, holding `root.json`, `artifacts/<namespace>/<KIND>/<NAME>.json`, `projections/` and `components/` |
 
 `SPECIFICATION.md` fixes each one byte for byte. A checker written in any language can reproduce a
 snapshot's identity from that document alone.
@@ -64,7 +65,7 @@ snapshot's identity from that document alone.
 Before anything reads a snapshot, acceptance checks it from its bytes, and refuses it whole at the
 first failure:
 
-1. **Identity:** the digest of `root.json` equals the folder's name.
+1. **Identity:** the folder follows the root's name, and the names index binds that name to the digest of `root.json`.
 2. **Integrity:** every leaf exists where its name says, and its digest equals the listed one.
 3. **Totality:** the folder holds the root and the listed leaves, and nothing else.
 4. **Claimed profile:** the profile the root claims is a leaf of kind `platform_profile`.

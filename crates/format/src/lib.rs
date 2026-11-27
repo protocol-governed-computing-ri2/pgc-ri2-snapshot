@@ -5,6 +5,7 @@
 pub mod accept;
 pub mod canonical;
 pub mod layout;
+pub mod names;
 pub mod signature;
 pub mod value;
 

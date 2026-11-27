@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 
-use crate::{canonical_value, digest, from_canonical, Map, Value};
+use crate::{canonical_value, from_canonical, Map, Value};
 
 /// The genesis discharge that makes a profile's snapshots carry a signature.
 pub const DISCHARGE: &str = "signed_manifest_verified_by_every_node";
@@ -40,10 +40,9 @@ fn unhex<const N: usize>(text: &str, what: &str) -> Result<[u8; N], String> {
     Ok(out)
 }
 
-/// Where a snapshot's signature lives: beside its folder, in the store's `signatures/`.
+/// Where a snapshot's signature lives: in its store's `signatures/`, named by the identity it covers.
 pub fn path_of(dir: &Path) -> Result<PathBuf, String> {
-    let id = dir.file_name().and_then(|n| n.to_str()).ok_or("the snapshot folder has no name")?;
-    let store = dir.parent().ok_or("the snapshot folder sits in no store")?;
+    let (id, _, store) = crate::names::placed(dir)?;
     Ok(store.join("signatures").join(format!("{id}.json")))
 }
 
@@ -89,11 +88,7 @@ pub fn read_public(pub_file: &Path) -> Result<String, String> {
 }
 
 fn identity_of(dir: &Path) -> Result<String, String> {
-    let id = digest(&std::fs::read(dir.join("root.json")).map_err(|e| format!("root.json: {e}"))?);
-    if dir.file_name().and_then(|n| n.to_str()) != Some(id.as_str()) {
-        return Err(format!("the folder is not named by its root's digest {id}"));
-    }
-    Ok(id)
+    Ok(crate::names::placed(dir)?.0)
 }
 
 /// Sign a sealed snapshot's identity with the operator key, and write the signature beside it.
@@ -142,8 +137,8 @@ mod tests {
     use super::*;
 
     fn snapshot(store: &Path) -> PathBuf {
-        let root = b"{\"format\":\"test\"}";
-        let dir = store.join(digest(root));
+        let root = b"{\"format\":\"test\",\"name\":\"local_unsigned.0:policy\"}";
+        let dir = store.join("local_unsigned.0").join("policy");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("root.json"), root).unwrap();
         dir

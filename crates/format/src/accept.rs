@@ -120,9 +120,13 @@ fn read_listed(dir: &Path, l: &Value) -> Result<Leaf, String> {
 /// Run acceptance checks 1 to 5. Refuse the snapshot whole at the first failure (SN-9).
 pub fn check(dir: &Path) -> Result<Checked, String> {
     let (id, root) = root_of(dir)?;
-    let named = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
-    if named != id {
-        return Err(format!("identity: the folder is named {named}, the root's digest is {id}"));
+    // The root declares its name, the folder follows the name, and the store's names index binds
+    // the name to this identity (D42).
+    let (_, name, store) = crate::names::placed(dir)?;
+    match crate::names::read_index(&store)?.get(&name) {
+        Some(bound) if *bound == id => {}
+        Some(bound) => return Err(format!("identity: the names index binds {name} to {bound}, and the root's digest is {id}")),
+        None => return Err(format!("identity: the names index of {} lists no {name}", store.display())),
     }
     if root.get("format").and_then(Value::as_str) != Some(FORMAT) {
         return Err(format!("root.json does not declare format {FORMAT}"));

@@ -31,7 +31,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use pgc_ri2_snapshot_format::{accept, canonical_value, digest, from_canonical, Value};
+use pgc_ri2_snapshot_format::{accept, canonical_value, digest, from_canonical, names, Value};
 
 /// The format a package root declares.
 pub const FORMAT: &str = "pgc-ri2-release-v0";
@@ -128,22 +128,27 @@ pub fn verify(dir: &Path) -> Result<String, String> {
     }
 
     // 4. snapshots and their chain
-    let snaps: BTreeSet<String> = std::fs::read_dir(dir.join("snapshots"))
-        .map_err(|e| format!("snapshots: {e}"))?
-        .filter_map(|e| e.ok().and_then(|e| e.file_name().to_str().map(String::from)))
-        .filter(|n| !n.starts_with('.'))
-        .collect();
+    // The package's snapshots sit by name, and its own names index binds each name to one identity (D42).
+    let store = dir.join("snapshots");
+    let snaps: BTreeSet<String> = names::read_index(&store).map_err(|e| format!("snapshots: {e}"))?.into_values().collect();
+    let at_of = |id: &str| names::locate(&store, id).map_err(|e| format!("snapshots: {e}"));
     for s in &snaps {
-        accept::check(&dir.join("snapshots").join(s)).map_err(|e| format!("snapshots: {s}: {e}"))?;
+        accept::check(&at_of(s)?).map_err(|e| format!("snapshots: {s}: {e}"))?;
     }
     let head = str_of(&root, "head", "snapshots")?.to_string();
+    // The release carries its name, and its head is a seal of that release (D42).
+    let release_name = str_of(&root, "name", "snapshots")?;
+    let head_name = names::placed(&at_of(&head)?)?.1;
+    if head_name.rsplit_once(':').map(|(r, _)| r) != Some(release_name) {
+        return Err(format!("snapshots: the release is named {release_name}, and its head is {head_name}"));
+    }
     let mut chain = BTreeSet::new();
     let mut at = head.clone();
     while at != "none" {
         if !snaps.contains(&at) || !chain.insert(at.clone()) {
             return Err(format!("snapshots: the chain from the head names {at}, which the package does not hold"));
         }
-        let r = from_canonical(&read(&dir, &format!("snapshots/{at}/root.json"))?).map_err(|r| r.0)?;
+        let r = from_canonical(&std::fs::read(at_of(&at)?.join("root.json")).map_err(|e| e.to_string())?).map_err(|r| r.0)?;
         at = r.str_at(&["provenance", "baseline"]).unwrap_or("none").to_string();
     }
     if let Some(off) = snaps.iter().find(|s| !chain.contains(*s)) {
@@ -152,7 +157,7 @@ pub fn verify(dir: &Path) -> Result<String, String> {
 
     // 5. changed
     let leaves = |at: &str| -> Result<std::collections::BTreeMap<String, String>, String> {
-        let r = from_canonical(&read(&dir, &format!("snapshots/{at}/root.json"))?).map_err(|r| r.0)?;
+        let r = from_canonical(&std::fs::read(at_of(at)?.join("root.json")).map_err(|e| e.to_string())?).map_err(|r| r.0)?;
         Ok(pgc_ri2_snapshot_format::listed(&r)?.iter()
             .filter(|l| l.get("type").and_then(Value::as_str) == Some("artifact"))
             .filter_map(|l| Some((l.get("name")?.as_str()?.to_string(), l.get("digest")?.as_str()?.to_string())))
@@ -274,7 +279,7 @@ pub fn trace(dir: &Path, identity: &str) -> Result<String, String> {
     let dir = dir.canonicalize().map_err(|e| e.to_string())?;
     let root = from_canonical(&read(&dir, "release.json")?).map_err(|r| r.0)?;
     let head = str_of(&root, "head", "trace")?;
-    let leaves = accept::artifacts(&dir.join("snapshots").join(head))?;
+    let leaves = accept::artifacts(&names::locate(&dir.join("snapshots"), head)?)?;
     let (_, leaf) = leaves.iter().find(|(n, _)| n == identity).ok_or(format!("trace: the head holds no artifact {identity}"))?;
     let kind = leaf.str_at(&["envelope", "kind"]).unwrap_or("");
     let mut out = vec![format!("{identity}, of kind {kind}, in head {head}")];
