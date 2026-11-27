@@ -8,7 +8,7 @@ pub mod layout;
 pub mod signature;
 pub mod value;
 
-pub use accept::FORMAT;
+pub use accept::{complete, listed, part_digest, parts_of, FORMAT, PARTS};
 pub use canonical::{canonical, canonical_value, digest, from_canonical, Refusal};
 pub use layout::leaf_path;
 pub use value::{Map, Value};

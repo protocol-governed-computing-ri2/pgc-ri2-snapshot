@@ -153,7 +153,7 @@ pub fn verify(dir: &Path) -> Result<String, String> {
     // 5. changed
     let leaves = |at: &str| -> Result<std::collections::BTreeMap<String, String>, String> {
         let r = from_canonical(&read(&dir, &format!("snapshots/{at}/root.json"))?).map_err(|r| r.0)?;
-        Ok(r.get("leaves").map(Value::list).unwrap_or(&[]).iter()
+        Ok(pgc_ri2_snapshot_format::listed(&r)?.iter()
             .filter(|l| l.get("type").and_then(Value::as_str) == Some("artifact"))
             .filter_map(|l| Some((l.get("name")?.as_str()?.to_string(), l.get("digest")?.as_str()?.to_string())))
             .collect())

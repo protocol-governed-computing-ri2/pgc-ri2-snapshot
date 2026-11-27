@@ -50,8 +50,9 @@ Everything RI-2 names by digest rests on one rule: **the same meaning always giv
 |---|---|
 | **Canonical form** | Canonical JSON (RFC 8785). The format refuses a value with no canonical form |
 | **Digest** | SHA-256 over the canonical bytes |
-| **Leaf** | One artifact, or one projection, in its canonical form |
-| **Root** | `root.json`, which lists every leaf with its digest and describes the snapshot |
+| **Leaf** | One artifact or projection in its canonical form, or one component's bytes |
+| **Part** | A member's policy, behavior or binding: its leaves, and the digest of their list (D41) |
+| **Root** | `root.json`, which lists each member's parts and each projection, and describes the snapshot. Only a snapshot whose every member holds all three parts runs |
 | **Identity** | The digest of the root's bytes. It covers every leaf and the self-description |
 | **Layout** | A folder named by the identity: `root.json`, `artifacts/<namespace>/<KIND>/<NAME>.json`, `projections/` |
 
@@ -128,7 +129,7 @@ Each evaluation runs within a step budget, and any error is a fault. An error ne
 
 ```sh
 W=~/protocol-governed-computing-ri2
-S=$(dirname $(grep -l '"proposal":"GENESIS_LOCAL_UNSIGNED"' $W/snapshots/*/root.json))
+S=$(dirname $(grep -l '"proposal":"GENESIS_LOCAL_UNSIGNED","proposed_by":"platform_architect","seals":\["platform.binding"\]' $W/snapshots/*/root.json))
 I=$W/pgc-ri2-snapshot/target/release/inspect
 $I $S --reads
 $I $S platform::PBRO_EVERYTHING x=1

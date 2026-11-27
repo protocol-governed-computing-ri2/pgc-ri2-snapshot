@@ -7,10 +7,68 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::{digest, from_canonical, leaf_path, Value};
+use crate::{canonical, digest, from_canonical, leaf_path, Value};
 
 /// The format a root declares. Construction writes it, and acceptance requires it.
-pub const FORMAT: &str = "pgc-ri2-snapshot-v0";
+pub const FORMAT: &str = "pgc-ri2-snapshot-v1";
+
+/// The three parts of every system, in the order they seal (D41).
+pub const PARTS: [&str; 3] = ["policy", "behavior", "binding"];
+
+/// The digest of one part: the digest of the canonical form of its list of leaf entries.
+pub fn part_digest(leaves: &[Value]) -> Result<String, String> {
+    let bytes = canonical(&Value::List(leaves.to_vec())).map_err(|r| format!("a part's leaves have no canonical form: {}", r.0))?;
+    Ok(digest(&bytes))
+}
+
+/// Every leaf entry a root lists: each member's parts in order, then the projections. Check the
+/// tree on the way: members sorted and distinct, each member's parts in sealing order and distinct,
+/// and each part's digest equal to the digest of its leaves (SPECIFICATION.md §3.3).
+pub fn listed(root: &Value) -> Result<Vec<Value>, String> {
+    let mut out = Vec::new();
+    let mut last_member: Option<&str> = None;
+    for m in root.get("members").map(Value::list).unwrap_or(&[]) {
+        let member = m.get("member").and_then(Value::as_str).ok_or("integrity: a member without a name")?;
+        if last_member.is_some_and(|l| l >= member) {
+            return Err(format!("integrity: member {member} is out of order or listed twice"));
+        }
+        last_member = Some(member);
+        let mut last_part: Option<usize> = None;
+        for p in m.get("parts").map(Value::list).unwrap_or(&[]) {
+            let part = p.get("part").and_then(Value::as_str).unwrap_or("");
+            let at = PARTS.iter().position(|x| *x == part).ok_or_else(|| format!("integrity: member {member} lists part {part}, which is none of {}", PARTS.join(", ")))?;
+            if last_part.is_some_and(|l| l >= at) {
+                return Err(format!("integrity: member {member} lists part {part} out of order or twice"));
+            }
+            last_part = Some(at);
+            let leaves = p.get("leaves").map(Value::list).unwrap_or(&[]);
+            if leaves.is_empty() {
+                return Err(format!("integrity: member {member} lists an empty {part} part"));
+            }
+            if p.get("digest").and_then(Value::as_str) != Some(part_digest(leaves)?.as_str()) {
+                return Err(format!("integrity: the {part} part of {member} lists another digest than its leaves give"));
+            }
+            out.extend(leaves.iter().cloned());
+        }
+    }
+    out.extend(root.get("projections").map(Value::list).unwrap_or(&[]).iter().cloned());
+    Ok(out)
+}
+
+/// The parts a root holds, as (member, part).
+pub fn parts_of(root: &Value) -> Vec<(String, String)> {
+    root.get("members").map(Value::list).unwrap_or(&[]).iter().flat_map(|m| {
+        let member = m.get("member").and_then(Value::as_str).unwrap_or("").to_string();
+        m.get("parts").map(Value::list).unwrap_or(&[]).iter()
+            .map(move |p| (member.clone(), p.get("part").and_then(Value::as_str).unwrap_or("").to_string())).collect::<Vec<_>>()
+    }).collect()
+}
+
+/// A snapshot is complete when every member holds all three parts. Only a complete snapshot runs.
+pub fn complete(root: &Value) -> bool {
+    let members = root.get("members").map(Value::list).unwrap_or(&[]);
+    !members.is_empty() && members.iter().all(|m| m.get("parts").map(Value::list).unwrap_or(&[]).len() == PARTS.len())
+}
 
 /// What checks 1 to 5 established about a snapshot.
 pub struct Checked {
@@ -69,14 +127,14 @@ pub fn check(dir: &Path) -> Result<Checked, String> {
     if root.get("format").and_then(Value::as_str) != Some(FORMAT) {
         return Err(format!("root.json does not declare format {FORMAT}"));
     }
-    let listed = root.get("leaves").map(Value::list).unwrap_or(&[]);
+    let listed = listed(&root)?;
     let claimed = root.get("claimed_profile").and_then(Value::as_str).unwrap_or("").to_string();
     let mut profile: Option<Value> = None;
     let mut projections = Vec::new();
     let mut sizes: BTreeMap<String, (i64, String)> = BTreeMap::new();
     let mut store_index: Option<Vec<u8>> = None;
     let mut expected: Vec<PathBuf> = vec!["root.json".into()];
-    for l in listed {
+    for l in &listed {
         let leaf = read_listed(dir, l)?;
         expected.push(leaf.path.clone());
         if leaf.leaf_type == "component" {
@@ -133,11 +191,11 @@ pub fn check(dir: &Path) -> Result<Checked, String> {
 pub fn artifacts(dir: &Path) -> Result<Vec<(String, Value)>, String> {
     let (_, root) = root_of(dir)?;
     let mut out = Vec::new();
-    for l in root.get("leaves").map(Value::list).unwrap_or(&[]) {
+    for l in listed(&root)? {
         if l.get("type").and_then(Value::as_str) != Some("artifact") {
             continue;
         }
-        let leaf = read_listed(dir, l)?;
+        let leaf = read_listed(dir, &l)?;
         let value = from_canonical(&leaf.bytes).map_err(|r| format!("{}: {}", leaf.name, r.0))?;
         out.push((leaf.name, value));
     }
@@ -147,10 +205,11 @@ pub fn artifacts(dir: &Path) -> Result<Vec<(String, Value)>, String> {
 /// One leaf of a snapshot, found by its name, with its digest checked against the root.
 pub fn leaf(dir: &Path, name: &str) -> Result<Leaf, String> {
     let (_, root) = root_of(dir)?;
-    let listed = root.get("leaves").map(Value::list).unwrap_or(&[]).iter()
+    let all = listed(&root)?;
+    let found = all.iter()
         .find(|l| l.get("name").and_then(Value::as_str) == Some(name))
         .ok_or_else(|| format!("the snapshot lists no leaf named {name}"))?;
-    read_listed(dir, listed)
+    read_listed(dir, found)
 }
 
 /// Every file under `dir`, as a path relative to `root`. Hidden files, whose names start with `.`,

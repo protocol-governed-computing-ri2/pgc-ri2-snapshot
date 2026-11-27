@@ -64,7 +64,8 @@ and `declaration`, so prose, comments, formatting, file names and folders change
 
 ## 3. The snapshot
 
-A snapshot is a two-level Merkle tree: a root over leaves.
+A snapshot is a Merkle tree. The root lists members, each member lists its parts, and each part
+lists its leaves. The projections cover the whole snapshot, so the root lists them on their own.
 
 ### 3.1 Leaves
 
@@ -74,9 +75,8 @@ A snapshot is a two-level Merkle tree: a root over leaves.
 | `projection` | The projection's name, such as `identity_index` | The canonical form of the projection |
 | `component` | The component's identity | The component's bytes, as built |
 
-**Each component the snapshot binds is a component leaf.** A runtime binding names a capability and
-its module's digest, and the leaf takes the capability's identity. A platform side effect names its
-own module in `binding.component`, and the leaf takes the side effect's identity. Construction reads
+**Each component the snapshot binds is a component leaf.** An execution runtime binding (`PERB` or
+`DERB`) names a capability and its module's digest, and the leaf takes the capability's identity. Construction reads
 each module from the module store it is given, by digest, and refuses to seal one whose bytes
 differ. A component leaf and an artifact leaf may share a name; the root keeps them apart by type.
 
@@ -89,8 +89,9 @@ and for inspection, and appears in no projection (SU-7):
 
 - **`identity_index`**: one mapping per admitted artifact, `{identity, kind, canonical_form_digest}`,
   sorted by identity.
-- **`kind_index`**: one mapping per kind the vocabulary lists, `{kind, code, lane, contract,
-  identities}`, sorted by kind. `contract` is the registry's entry, which may be `pending`.
+- **`kind_index`**: one mapping per kind the vocabulary lists, `{kind, code, lane, part, contract,
+  identities}`, sorted by kind. A kind names its lane or its binding part, and leaves the other
+  empty. `contract` is the registry's entry, which may be `pending`.
   `identities` lists the admitted artifacts of that kind, sorted.
 - **`store_index`**: one mapping per leaf digest, `{digest, size, leaf_type}`, sorted by digest. It
   lists every other leaf, and never itself.
@@ -109,11 +110,29 @@ The root is the snapshot's self-description (SN-5, SN-6). It is a mapping in can
 
 | Key | Holds |
 |---|---|
-| `format` | `pgc-ri2-snapshot-v0` |
+| `format` | `pgc-ri2-snapshot-v1` |
 | `claimed_profile` | The identity of the platform profile the snapshot claims |
-| `provenance` | `{proposal, baseline, proposed_by}`, from the proposal. `baseline` is the identity of the snapshot the proposal changed, or `none` at genesis |
-| `leaves` | One `{type, name, digest}` per leaf, sorted by type, then name. An artifact's entry also holds its `kind`, and a superseded artifact's entry holds `superseded_by`: the identity of its successor |
-| `integrity` | `{value: sha256_of_these_root_bytes, covers: [this_root, every_leaf_this_root_lists]}` |
+| `provenance` | `{proposal, baseline, proposed_by, seals}`, from the proposal. `baseline` is the identity of the snapshot the seal builds on, or `none` for the first. `seals` lists each part the seal changed, as `<member>.<part>` |
+| `members` | One `{member, parts}` per system, sorted by member. `parts` holds one `{part, digest, leaves}` per part the member holds, in the order `policy`, `behavior`, `binding` |
+| `projections` | One leaf entry per projection, sorted by name |
+| `integrity` | `{value: sha256_of_these_root_bytes, covers: [this_root, every_part_this_root_lists, every_leaf_this_root_lists]}` |
+
+**A leaf entry** is `{type, name, digest}`. An artifact's entry also holds its `kind`, and a
+superseded artifact's entry holds `superseded_by`: the identity of its successor. A part lists its
+entries sorted by type, then name.
+
+**Each leaf sits in one part of one member** (D41). The member is the namespace of the leaf's name,
+such as `platform` or `address_book`. An artifact sits in its kind's part: the part of the lane the
+kind vocabulary names, `policy` or `behavior`, or the binding part it names. A component sits in its
+member's `binding` part. A part with no leaves is left out.
+
+**A part's digest is the digest of the canonical form of its list of leaf entries.** So a seal fixes
+each part by digest, and two snapshots that share a part show the same digest for it.
+
+**Each seal changes the parts its proposal touches.** A genesis seals its parts one at a time:
+policy, then behavior on it, then binding on that. Each step is a snapshot whose baseline is the
+step before. A domain arrives in three proposals, one per part. **A snapshot is complete when every
+member holds all three parts, and only a complete snapshot runs.**
 
 **The snapshot's identity is the digest of the root's bytes.** The root lists every leaf's digest,
 so the identity covers every constituent, the self-description included. The root names what its
@@ -158,6 +177,8 @@ leaves nothing behind.
 Acceptance trusts no recorded value. It refuses the snapshot whole at the first failure (SN-9):
 
 1. **Identity.** The digest of `root.json` equals the folder's name, and `root.json` is canonical.
+   Its members are sorted and distinct, each member's parts are in order and distinct, no part is
+   empty, and each part's digest equals the digest of its leaf entries.
 2. **Integrity.** Each listed leaf exists at the path its type and name give (§3.4), its digest
    equals its listed digest, and its bytes are canonical, except a component's. An artifact leaf
    declares the identity and the kind it is listed under.
