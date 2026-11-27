@@ -111,6 +111,11 @@ fn route(snap: &Snapshot, target: &str) -> (&'static str, &'static str, String) 
     }
 }
 
+/// A kind's group: its lane, or its binding part when it belongs to no lane (D41).
+fn group(e: &Value) -> Option<&str> {
+    e.str_at(&["lane"]).or_else(|| e.str_at(&["part"]))
+}
+
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
@@ -218,14 +223,14 @@ impl Page<'_> {
         let entries = vocab.get("vocabulary").map(|v| v.list().to_vec()).unwrap_or_default();
         let mut lanes: Vec<String> = Vec::new();
         for e in &entries {
-            let lane = e.str_at(&["lane"]).unwrap_or("").to_string();
+            let lane = group(e).unwrap_or("").to_string();
             if !lanes.contains(&lane) {
                 lanes.push(lane);
             }
         }
         for lane in lanes {
             body.push_str(&format!("<h2>{}</h2><table><tr><th>Code</th><th>Kind</th><th>Category</th><th>Artifacts</th></tr>", esc(&lane.replace('_', " "))));
-            for e in entries.iter().filter(|e| e.str_at(&["lane"]) == Some(lane.as_str())) {
+            for e in entries.iter().filter(|e| group(e) == Some(lane.as_str())) {
                 let kind = e.str_at(&["kind"]).unwrap_or("");
                 let n = self.identities(kind)?.len();
                 body.push_str(&format!(
@@ -244,7 +249,7 @@ impl Page<'_> {
         let categories = vocab.get("categories").map(|v| v.list().to_vec()).unwrap_or_default();
         let mut lanes: Vec<String> = Vec::new();
         for e in &entries {
-            let lane = e.str_at(&["lane"]).unwrap_or("").to_string();
+            let lane = group(e).unwrap_or("").to_string();
             if !lanes.contains(&lane) {
                 lanes.push(lane);
             }
@@ -253,7 +258,7 @@ impl Page<'_> {
         let (label_w, col_w, box_h, gap, head_h) = (120, 240, 26, 6, 34);
         let mut rows_h = Vec::new();
         for c in &cats {
-            let most = lanes.iter().map(|l| entries.iter().filter(|e| e.str_at(&["lane"]) == Some(l) && e.str_at(&["category"]) == Some(c)).count()).max().unwrap_or(0);
+            let most = lanes.iter().map(|l| entries.iter().filter(|e| group(e) == Some(l) && e.str_at(&["category"]) == Some(c)).count()).max().unwrap_or(0);
             rows_h.push(most.max(1) * (box_h + gap) + 14);
         }
         let width = label_w + lanes.len() * col_w + 10;
@@ -271,7 +276,7 @@ impl Page<'_> {
             svg.push_str(&format!("<line x1=\"0\" y1=\"{y}\" x2=\"{width}\" y2=\"{y}\" stroke=\"currentColor\" stroke-opacity=\".15\"/>"));
             for (li, lane) in lanes.iter().enumerate() {
                 let mut by = y + 6;
-                for e in entries.iter().filter(|e| e.str_at(&["lane"]) == Some(lane.as_str()) && e.str_at(&["category"]) == Some(c.as_str())) {
+                for e in entries.iter().filter(|e| group(e) == Some(lane.as_str()) && e.str_at(&["category"]) == Some(c.as_str())) {
                     let kind = e.str_at(&["kind"]).unwrap_or("");
                     let n = self.identities(kind)?.len();
                     let x = label_w + li * col_w + 6;
@@ -309,8 +314,8 @@ impl Page<'_> {
         let contract = vocab.get("registry").map(|r| r.list().to_vec()).unwrap_or_default().into_iter()
             .find(|e| e.str_at(&["kind"]) == Some(kind)).and_then(|e| e.str_at(&["contract"]).map(String::from));
         let mut body = format!(
-            "<p>Code <code>{}</code> · lane {} · category {} · governance assertion {}</p>",
-            esc(entry.str_at(&["code"]).unwrap_or("")), esc(entry.str_at(&["lane"]).unwrap_or("")),
+            "<p>Code <code>{}</code> · lane or part {} · category {} · governance assertion {}</p>",
+            esc(entry.str_at(&["code"]).unwrap_or("")), esc(group(&entry).unwrap_or("")),
             esc(entry.str_at(&["category"]).unwrap_or("")), esc(entry.str_at(&["governance_assertion"]).unwrap_or(""))
         );
         if let Some(c) = contract {
