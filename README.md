@@ -37,11 +37,13 @@ cargo test
 ```sh
 I=target/release/inspect
 S=../snapshots/<identity>
-$I $S --reads
-$I $S platform::PBRO_ARTIFACTS_BY_KIND kind=authority
-$I $S --evidence ../evidence platform::PBRO_DETERMINATIONS_ABOUT identity=platform::PPNP_LOCAL_UNSIGNED
-$I $S --show platform::PPAU_OWNER
-$I $S --evidence ../evidence --serve
+A="--evidence ../evidence --token ../state/platform/operator.token"
+$I $S $A --reads
+$I $S $A platform::PBRO_ARTIFACTS_BY_KIND kind=authority
+$I $S $A platform::PBRO_DETERMINATIONS_ABOUT identity=platform::PPNP_LOCAL_UNSIGNED
+$I $S $A --show platform::PPAU_OWNER
+$I $S $A --serve
+$I --new-token <file>
 $I --release <release package>
 $I --release <release package> --trace webmail::DBCS_SEND_MESSAGE
 ```
@@ -52,12 +54,23 @@ $I --release <release package> --trace webmail::DBCS_SEND_MESSAGE
 | `<read> <input>=<value>` | Answers one declared read, in canonical form |
 | `--show <identity>` | Prints one leaf, indented for people |
 | `--serve` | Serves the same answers as a web page on `127.0.0.1:7878`. Add `--port <n>` to choose another. Its **Operations** page shows each operation of a domain on one row, from `platform::PBRO_OPERATIONS` (D44) |
+| `--new-token <file>` | Writes a new operator token that only its owner can read. Refuses a file that exists |
 | `--release <package>` | Verifies a release package: its identity, every member's digest, that it holds nothing unlisted, each snapshot and the chain, `changed`, and each runtime attestation. A public copy may withhold the decision logs its `withheld.json` names. It writes nothing |
 | `--release <package> --trace <identity>` | Verifies the package, then follows one artifact of its head to the ledger questions behind it, each with the decision entry that confirmed the answer |
 
 Each prints its answer and exits 0, or prints `refused:` and the reason and exits 1. The inspector
 opens a snapshot only after acceptance checks 1 to 5 pass, and refuses any question the snapshot
 does not declare.
+
+**Every read of a snapshot is determined first, and leaves a record (SM-13, AI-18).** The claimed
+profile says how the inspector identifies a reader (`read_surface.identified_by`) and which reader
+classes may read (`read_surface.readers`). Under `operator_token`, `--token` names the operator's
+token file. It must be readable by its owner alone, and owned by the account that owns the snapshot.
+A reader without it is unidentified, and the inspector refuses it unless the profile gives every
+caller standing. Each read and each refusal writes a `read` record into `--evidence`. The web page
+starts only with the token, prints one address that carries it, and keeps it in a cookie. A release
+check, `--release`, needs no token: a stranger checks a release without access to the platform
+(AI-16).
 
 ## The web page
 

@@ -122,6 +122,7 @@ Each evaluation runs within a step budget, and any error is a fault. An error ne
 
 - **holds a snapshot.** Snapshots live in the workspace's `snapshots/`, outside every repository.
 - **answers an undeclared question.**
+- **answers a reader the claimed profile gives no standing**, wherever the reader connects from.
 - **opens a snapshot that fails acceptance.**
 - **lets a rule pass on error.**
 - **writes a snapshot.** Only construction seals.
@@ -132,8 +133,10 @@ Each evaluation runs within a step budget, and any error is a fault. An error ne
 W=~/protocol-governed-computing-ri2
 S=$(dirname $(grep -l '"proposal":"GENESIS_LOCAL_UNSIGNED","proposed_by":"platform_architect","seals":\["platform.binding"\]' $W/snapshots/*/root.json))
 I=$W/pgc-ri2-snapshot/target/release/inspect
-$I $S --reads
-$I $S platform::PBRO_EVERYTHING x=1
+A="--evidence $W/evidence --token $W/state/platform/operator.token"
+$I $S $A --reads
+$I $S $A platform::PBRO_EVERYTHING x=1
+$I $S --evidence $W/evidence --reads
 ```
 
 ```
@@ -145,12 +148,15 @@ platform::PBRO_ARTIFACT_BY_IDENTITY
   answer: declaration, kind
 …
 refused: the snapshot declares no read platform::PBRO_EVERYTHING
+refused: a reader of class unidentified has no standing: platform::PPNP_LOCAL_UNSIGNED gives standing to operator (no --token was given)
 ```
 
 ### What just happened
 
-The first command listed what the snapshot lets anyone ask. The second asked something it does not
-declare, and the inspector refused rather than looking. Run `$I $S --evidence $W/evidence --serve`
+The first command listed what the snapshot lets its reader ask. The second asked something it does not
+declare, and the inspector refused rather than looking. The third asked without the operator token,
+and the inspector refused the reader, though it runs on the same machine. Each of the three left a
+read record in the evidence folder. Run `$I $S $A --serve`
 and open `http://127.0.0.1:7878/` to browse the same answers.
 
 ## 9. Layout

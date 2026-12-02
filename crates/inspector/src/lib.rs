@@ -9,6 +9,11 @@
 //!
 //! The code knows how to produce each answer field, such as `identities` or `governed_by`. It holds
 //! no list of questions: the snapshot's declarations are the questions.
+//!
+//! Every read passes [`access`] first: the claimed profile decides who may read, and each read leaves
+//! a record.
+
+pub mod access;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -423,6 +428,10 @@ impl Snapshot {
             }
             let record = from_canonical(&bytes).map_err(|r| format!("evidence: {}: {}", path.display(), r.0))?;
             let Some(det) = record.get("determinative") else { continue };
+            // A read record is about a read, never about the artifact the read named (access.rs).
+            if det.str_at(&["record_type"]) == Some("read") {
+                continue;
+            }
             if mentions(det, id) {
                 let field = |k: &str| det.get(k).cloned().unwrap_or(s(""));
                 found.push(map(vec![
