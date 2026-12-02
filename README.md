@@ -62,12 +62,13 @@ Each prints its answer and exits 0, or prints `refused:` and the reason and exit
 opens a snapshot only after acceptance checks 1 to 5 pass, and refuses any question the snapshot
 does not declare.
 
-**Every read of a snapshot is determined first, and leaves a record (SM-13, AI-18).** The claimed
-profile says how the inspector identifies a reader (`read_surface.identified_by`) and which reader
-classes may read (`read_surface.readers`). Under `operator_token`, `--token` names the operator's
-token file. It must be readable by its owner alone, and owned by the account that owns the snapshot.
-A reader without it is unidentified, and the inspector refuses it unless the profile gives every
-caller standing. Each read and each refusal writes a `read` record into `--evidence`. The web page
+**Every read of a snapshot is determined first, and leaves a record (SM-13, AI-18).** Each
+platform actor (`PBAC`) in the snapshot says how the inspector identifies it. The claimed profile's
+`read_surface.readers` names the actors that may read. `--token` names the token file that
+identifies the actor declared with `operator_token`. The file must be readable by its owner alone,
+and owned by the account that owns the snapshot. `--as` names an actor declared with
+`declared_name`. A reader that shows neither is unidentified, and the inspector refuses it unless
+the profile gives every caller standing. Each read and each refusal writes a `read` record into `--evidence`. The web page
 starts only with the token, prints one address that carries it, and keeps it in a cookie. A release
 check, `--release`, needs no token: a stranger checks a release without access to the platform
 (AI-16).

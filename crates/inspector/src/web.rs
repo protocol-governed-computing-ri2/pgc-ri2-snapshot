@@ -6,10 +6,11 @@
 //! answer. Add `?json` to any page to see the answers it used. The page loads nothing from the
 //! network and runs no script.
 //!
-//! **Reaching 127.0.0.1 gives no standing (AI-18).** Under `operator_token`, the server starts only
-//! with the operator's token, and prints one address that carries it. The browser shows the token
-//! once, in `?token=`, and the server keeps it in a cookie after that. Every request without it is
-//! unidentified, and gets a refusal with a record unless the profile gives every caller standing.
+//! **Reaching 127.0.0.1 gives no standing (AI-18).** When a platform actor is declared with
+//! `operator_token`, the server starts only with that token, and prints one address that carries
+//! it. The browser shows the token once, in `?token=`, and the server keeps it in a cookie after
+//! that. `?as=` names an actor declared with `declared_name`. Every other request is unidentified,
+//! and gets a refusal with a record unless the profile gives every caller standing.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
@@ -17,21 +18,14 @@ use std::net::{TcpListener, TcpStream};
 use std::path::Path;
 
 use pgc_ri2_snapshot_format::Value;
-use pgc_ri2_snapshot_inspector::access::{same_token, OPERATOR, UNIDENTIFIED};
+use pgc_ri2_snapshot_inspector::access::{same_token, UNIDENTIFIED};
 use pgc_ri2_snapshot_inspector::{canonical_text, map, pretty, Inputs, Snapshot};
 
 const COOKIE: &str = "ri2_token";
 
 pub fn serve(snap: &Snapshot, port: u16, token: Option<String>, evidence: &Path) -> i32 {
-    let by = match snap.identified_by() {
-        Ok(by) => by,
-        Err(why) => {
-            println!("refused: {why}");
-            return 1;
-        }
-    };
-    if by == "operator_token" && token.is_none() {
-        println!("refused: {} identifies a reader by the operator token, and the page needs it: give --token <file>", snap.claimed);
+    if let (Ok(actor), None) = (snap.token_holder(), &token) {
+        println!("refused: the operator token identifies {actor}, and the page needs it: give --token <file>");
         return 1;
     }
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
@@ -47,47 +41,44 @@ pub fn serve(snap: &Snapshot, port: u16, token: Option<String>, evidence: &Path)
     }
     for stream in listener.incoming() {
         if let Ok(stream) = stream {
-            let _ = handle(snap, stream, token.as_deref(), &by, evidence);
+            let _ = handle(snap, stream, token.as_deref(), evidence);
         }
     }
     0
 }
 
-/// The reader's class: the operator when the request shows the token, in its query or its cookie;
-/// the class it names in `?as=` under `declared_by_caller`; otherwise unidentified.
-fn reader(request: &str, query: &str, token: Option<&str>, by: &str) -> (String, bool) {
+/// The reader's principal: the actor the operator token identifies, when the request shows the
+/// token in its query or its cookie; the actor it names in `?as=`, when that actor is declared with
+/// `declared_name`; otherwise unidentified. The flag says whether to keep the token in a cookie.
+fn reader(snap: &Snapshot, request: &str, query: &str, token: Option<&str>) -> (String, bool) {
     let in_query = query.split('&').filter_map(|q| q.split_once('=')).find(|(k, _)| *k == "token").map(|(_, v)| decode(v));
     let in_cookie = request.lines().filter_map(|l| l.split_once(':')).filter(|(k, _)| k.eq_ignore_ascii_case("cookie"))
         .flat_map(|(_, v)| v.split(';').map(str::trim).filter_map(|c| c.split_once('=')).collect::<Vec<_>>())
         .find(|(k, _)| *k == COOKIE).map(|(_, v)| v.to_string());
-    if let Some(t) = token {
+    if let (Some(t), Ok(actor)) = (token, snap.token_holder()) {
         if in_query.as_deref().is_some_and(|q| same_token(q, t)) {
-            return (OPERATOR.into(), true);
+            return (actor, true);
         }
         if in_cookie.as_deref().is_some_and(|c| same_token(c, t)) {
-            return (OPERATOR.into(), false);
+            return (actor, false);
         }
     }
-    if by == "declared_by_caller" {
-        if let Some(c) = query.split('&').filter_map(|q| q.split_once('=')).find(|(k, _)| *k == "as").map(|(_, v)| decode(v)) {
-            return (c, false);
-        }
-    }
-    (UNIDENTIFIED.into(), false)
+    let named = query.split('&').filter_map(|q| q.split_once('=')).find(|(k, _)| *k == "as").and_then(|(_, v)| snap.named_actor(&decode(v)));
+    (named.unwrap_or_else(|| UNIDENTIFIED.into()), false)
 }
 
-fn handle(snap: &Snapshot, mut stream: TcpStream, token: Option<&str>, by: &str, evidence: &Path) -> std::io::Result<()> {
+fn handle(snap: &Snapshot, mut stream: TcpStream, token: Option<&str>, evidence: &Path) -> std::io::Result<()> {
     let mut buf = [0u8; 8192];
     let n = stream.read(&mut buf)?;
     let request = String::from_utf8_lossy(&buf[..n]);
     let mut parts = request.split_whitespace();
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or("/"));
     let query = target.split_once('?').map_or("", |(_, q)| q);
-    let (class, keep) = reader(&request, query, token, by);
+    let (principal, keep) = reader(snap, &request, query, token);
     let (status, kind, body) = if method != "GET" {
         ("405 Method Not Allowed", "text/plain", "The inspector answers GET requests only.\n".to_string())
     } else {
-        route(snap, target, &class, evidence)
+        route(snap, target, &principal, evidence)
     };
     let cookie = match (keep, token) {
         (true, Some(t)) => format!("Set-Cookie: {COOKIE}={t}; Path=/; HttpOnly; SameSite=Strict\r\n"),
@@ -132,24 +123,24 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn route(snap: &Snapshot, target: &str, class: &str, evidence: &Path) -> (&'static str, &'static str, String) {
+fn route(snap: &Snapshot, target: &str, principal: &str, evidence: &Path) -> (&'static str, &'static str, String) {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let path = decode(path);
     let json = query.split('&').any(|q| q == "json");
     // A reader without standing gets one refusal, with its record, and no page (SM-13).
-    if snap.standing(class).is_err() {
-        let why = snap.determined(class, evidence, &format!("page:{path}"), &Inputs::new(), |_| Ok(())).err().unwrap_or_default();
+    if snap.standing(principal).is_err() {
+        let why = snap.determined(principal, evidence, &format!("page:{path}"), &Inputs::new(), |_| Ok(())).err().unwrap_or_default();
         return ("403 Forbidden", "text/html", layout("Refused", &format!("<p class=refused>refused: {}</p>", esc(&why))));
     }
     if let Some(read) = path.strip_prefix("/read/") {
         let inputs: Inputs = query.split('&').filter_map(|q| q.split_once('=')).filter(|(k, _)| !["token", "as"].contains(k))
             .map(|(k, v)| (decode(k), decode(v))).collect();
-        return match snap.read_as(class, evidence, read, &inputs) {
+        return match snap.read_as(principal, evidence, read, &inputs) {
             Ok(a) => ("200 OK", "application/json", canonical_text(&a) + "\n"),
             Err(why) => ("400 Bad Request", "application/json", canonical_text(&map(vec![("refused", Value::Str(why))])) + "\n"),
         };
     }
-    let mut page = Page { snap, used: Vec::new(), class, evidence };
+    let mut page = Page { snap, used: Vec::new(), principal, evidence };
     let built = match path.as_str() {
         "/" => page.overview(),
         "/kinds" => page.kinds(),
@@ -238,8 +229,8 @@ th{color:var(--muted);font-weight:600}code,pre{font:13px/1.45 ui-monospace,Menlo
 struct Page<'a> {
     snap: &'a Snapshot,
     used: Vec<Value>,
-    /// The reader's class, and the folder each read's record goes to.
-    class: &'a str,
+    /// The reader's principal, and the folder each read's record goes to.
+    principal: &'a str,
     evidence: &'a Path,
 }
 
@@ -248,7 +239,7 @@ impl Page<'_> {
     fn ask(&mut self, fields: &[&str], inputs: &[(&str, &str)]) -> Result<Value, String> {
         let read = self.snap.read_answering(fields)?;
         let inputs: Inputs = inputs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        let answer = self.snap.read_as(self.class, self.evidence, &read, &inputs)?;
+        let answer = self.snap.read_as(self.principal, self.evidence, &read, &inputs)?;
         self.used.push(map(vec![
             ("read", Value::Str(read)),
             ("inputs", Value::Map(pgc_ri2_snapshot_format::Map(inputs.iter().map(|(k, v)| (k.clone(), Value::Str(v.clone()))).collect()))),

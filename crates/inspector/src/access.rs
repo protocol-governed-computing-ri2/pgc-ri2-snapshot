@@ -1,13 +1,18 @@
 //! Who may read, and the record of each read (SM-13, AI-18, `5b` §11).
 //!
-//! The claimed profile decides who may read. `read_surface.identified_by` says how the inspector
-//! identifies a reader, and `read_surface.readers` lists the reader classes that hold standing.
-//! Reaching the inspector gives no standing: a reader on the same host is still unidentified until
-//! it shows what the profile asks for.
+//! The snapshot declares who may read. Each `platform_actor` artifact declares one principal and how
+//! the inspector identifies it. The claimed profile's `read_surface.readers` names the actors that
+//! hold standing. Reaching the inspector gives no standing: a reader on the same host is still
+//! unidentified until it shows what an actor's `identified_by` asks for.
 //!
-//! - **The operator token identifies the operator.** It is a file of 64 hex characters that only
-//!   its owner can read, owned by the account that owns the snapshot. `inspect --new-token <file>`
-//!   writes one. A reader that shows no valid token is `unidentified`.
+//! - **The inspector identifies a reader first, then checks its standing.** The principal is a
+//!   declared actor, or `unidentified`. Standing comes only from the profile's readers. An actor
+//!   identified by `not_identified` stands for every caller, so naming it gives every reader standing.
+//! - **The operator token identifies the actor declared with `operator_token`.** It is a file of 64
+//!   hex characters that only its owner can read, owned by the account that owns the snapshot.
+//!   `inspect --new-token <file>` writes one. An actor declared with `declared_name` is identified
+//!   by the name the reader gives. This inspector verifies no credential, so it identifies no actor
+//!   declared with `verified_credential`.
 //! - **The inspector determines every read before it answers.** It checks the reader's standing
 //!   first, then answers. It writes one record of the read or the refusal into the evidence folder,
 //!   whatever the outcome, so a read leaves the same kind of evidence as any other determination.
@@ -23,9 +28,7 @@ use pgc_ri2_snapshot_format::{canonical, canonical_value, digest, Value};
 
 use crate::{map, Inputs, Snapshot};
 
-/// The class of a reader the operator token identifies.
-pub const OPERATOR: &str = "operator";
-/// The class of a reader that showed nothing the profile accepts.
+/// The principal of a reader the inspector identified as no declared actor.
 pub const UNIDENTIFIED: &str = "unidentified";
 
 fn s(x: &str) -> Value {
@@ -72,45 +75,64 @@ impl Snapshot {
         self.artifacts.get(&self.claimed).and_then(|p| p.at(&["declaration", "read_surface"]))
     }
 
-    /// How the claimed profile identifies a reader: `operator_token` or `declared_by_caller`.
-    pub fn identified_by(&self) -> Result<String, String> {
-        self.read_surface().and_then(|r| r.str_at(&["identified_by"])).map(String::from)
-            .ok_or_else(|| format!("{} does not say how it identifies a reader", self.claimed))
+    /// Every declared platform actor, as (identity, actor word, identified_by).
+    pub fn actors(&self) -> Vec<(&str, &str, &str)> {
+        self.artifacts.iter().filter(|(_, a)| a.str_at(&["envelope", "kind"]) == Some("platform_actor"))
+            .map(|(id, a)| (id.as_str(), a.str_at(&["declaration", "actor"]).unwrap_or(""), a.str_at(&["declaration", "identified_by"]).unwrap_or("")))
+            .collect()
     }
 
-    /// The profile field that gives `class` standing to read, or why nothing does.
-    pub fn standing(&self, class: &str) -> Result<String, String> {
+    /// The one declared actor the operator token identifies, or why there is none.
+    pub fn token_holder(&self) -> Result<String, String> {
+        match self.actors().iter().filter(|(_, _, by)| *by == "operator_token").map(|(id, _, _)| *id).collect::<Vec<_>>()[..] {
+            [id] => Ok(id.to_string()),
+            [] => Err("no platform actor is identified by the operator token".into()),
+            _ => Err("more than one platform actor is identified by the operator token".into()),
+        }
+    }
+
+    /// The declared actor a reader names, when that actor is identified by the name it gives.
+    pub fn named_actor(&self, name: &str) -> Option<String> {
+        self.actors().iter().find(|(_, actor, by)| *actor == name && *by == "declared_name").map(|(id, _, _)| id.to_string())
+    }
+
+    /// The profile field that gives `principal` standing to read, or why nothing does. `principal`
+    /// is a declared actor's identity, or `unidentified`.
+    pub fn standing(&self, principal: &str) -> Result<String, String> {
         let readers = self.read_surface().and_then(|r| r.get("readers")).map(Value::strs).unwrap_or_default();
-        if readers.contains(&"every_caller") || readers.contains(&class) {
+        let actors = self.actors();
+        let named = |id: &str| actors.iter().any(|(a, actor, _)| *a == id && readers.contains(actor));
+        let everyone = actors.iter().any(|(_, actor, by)| *by == "not_identified" && readers.contains(actor));
+        if everyone || named(principal) {
             return Ok(format!("{}#read_surface.readers", self.claimed));
         }
-        let named = if readers.is_empty() { "no reader".to_string() } else { readers.join(", ") };
-        Err(format!("a reader of class {class} has no standing: {} gives standing to {named}", self.claimed))
+        let list = if readers.is_empty() { "no actor".to_string() } else { readers.join(", ") };
+        Err(format!("the reader {principal} has no standing: {} gives standing to {list}", self.claimed))
     }
 
-    /// Determine one read for a reader of `class`: its standing first, then its answer. Write the
-    /// record of the read, or of the refusal, into `evidence` either way.
-    pub fn read_as(&self, class: &str, evidence: &Path, read: &str, inputs: &Inputs) -> Result<Value, String> {
-        self.determined(class, evidence, read, inputs, |snap| snap.answer(read, inputs))
+    /// Determine one read for `principal`: its standing first, then its answer. Write the record of
+    /// the read, or of the refusal, into `evidence` either way.
+    pub fn read_as(&self, principal: &str, evidence: &Path, read: &str, inputs: &Inputs) -> Result<Value, String> {
+        self.determined(principal, evidence, read, inputs, |snap| snap.answer(read, inputs))
     }
 
     /// Determine a read that is not one declared read, such as the list of declared reads, under the
     /// same standing and with the same record. `subject` names what was read.
-    pub fn determined<T>(&self, class: &str, evidence: &Path, subject: &str, inputs: &Inputs, answer: impl FnOnce(&Self) -> Result<T, String>) -> Result<T, String> {
+    pub fn determined<T>(&self, principal: &str, evidence: &Path, subject: &str, inputs: &Inputs, answer: impl FnOnce(&Self) -> Result<T, String>) -> Result<T, String> {
         let started = Instant::now();
-        let standing = self.standing(class);
+        let standing = self.standing(principal);
         let outcome = match &standing {
             Ok(_) => answer(self),
             Err(why) => Err(why.clone()),
         };
-        let record = self.read_record(class, subject, inputs, &standing, outcome.as_ref().err(), started)?;
+        let record = self.read_record(principal, subject, inputs, &standing, outcome.as_ref().err(), started)?;
         let bytes = canonical(&record).map_err(|r| format!("the read record has no canonical form: {}", r.0))?;
         std::fs::create_dir_all(evidence).map_err(|e| format!("evidence {}: {e}", evidence.display()))?;
         std::fs::write(evidence.join(format!("{}.json", digest(&bytes))), &bytes).map_err(|e| format!("evidence {}: {e}", evidence.display()))?;
         outcome
     }
 
-    fn read_record(&self, class: &str, subject: &str, inputs: &Inputs, standing: &Result<String, String>, refused: Option<&String>, started: Instant) -> Result<Value, String> {
+    fn read_record(&self, principal: &str, subject: &str, inputs: &Inputs, standing: &Result<String, String>, refused: Option<&String>, started: Instant) -> Result<Value, String> {
         let input_map = Value::Map(pgc_ri2_snapshot_format::Map(inputs.iter().map(|(k, v)| (k.clone(), s(v))).collect()));
         let input_ref = format!("{}@{}", digest(&canonical_value(&input_map).map_err(|r| r.0)?), self.identity);
         let authority = |id: &str| self.artifacts.get(id).and_then(|a| a.str_at(&["envelope", "governance", "authority"])).unwrap_or("").to_string();
@@ -138,7 +160,7 @@ impl Snapshot {
                 ("results", Value::List(results)),
                 ("resulting_state", s(if consequence == "admitted" { "answered_nothing_changed" } else { "nothing_proceeded" })),
                 ("captured_inputs", Value::List(Vec::new())),
-                ("principal", s(class)),
+                ("principal", s(principal)),
                 ("standing_ref", s(standing.as_deref().unwrap_or("none"))),
             ])),
             ("observational", map(vec![

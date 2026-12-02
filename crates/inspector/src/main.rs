@@ -1,14 +1,15 @@
 //! `inspect`: answer the reads a sealed snapshot declares, to a reader that has standing.
 //!
-//! `inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <class>] <read> [<input>=<value> ...]`
+//! `inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] <read> [<input>=<value> ...]`
 //! prints the answer in canonical form, or the refusal. `--reads` lists the declared reads. `--show
 //! <name>` prints one leaf indented for people. `--serve [--port <n>]` serves the answers as a web
 //! page on 127.0.0.1. Every form opens the snapshot only after acceptance checks 1 to 5 pass.
 //!
 //! **Every read is determined, and leaves a record in the evidence folder** (`access.rs`). The
-//! claimed profile says how the inspector identifies a reader. Under `operator_token`, `--token`
-//! names the operator's token file. Under `declared_by_caller`, `--as` names the reader's class. A
-//! reader that shows neither is unidentified. `inspect --new-token <file>` writes a new token.
+//! snapshot's platform actors say how the inspector identifies a reader. `--token` names the token
+//! file that identifies the actor declared with `operator_token`. `--as` names an actor declared
+//! with `declared_name`. A reader that shows neither is unidentified. The profile's readers decide
+//! which actors may read. `inspect --new-token <file>` writes a new token.
 //!
 //! `inspect --release <package>` verifies a release package and writes nothing (`release.rs`).
 //! `--trace <identity>` then follows one artifact of its head back to the ledger questions behind it.
@@ -20,12 +21,12 @@ mod web;
 use std::path::Path;
 
 use pgc_ri2_snapshot_format::{accept, from_canonical};
-use pgc_ri2_snapshot_inspector::access::{self, OPERATOR, UNIDENTIFIED};
+use pgc_ri2_snapshot_inspector::access::{self, UNIDENTIFIED};
 use pgc_ri2_snapshot_inspector::{canonical_text, pretty, Inputs, Snapshot};
 
-const USAGE: &str = "usage: inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <class>] <read> [<input>=<value> ...]
-       inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <class>] --reads
-       inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <class>] --show <leaf-name>
+const USAGE: &str = "usage: inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] <read> [<input>=<value> ...]
+       inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --reads
+       inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --show <leaf-name>
        inspect <snapshot-dir> --evidence <dir> --token <file> --serve [--port <n>]
        inspect --new-token <file>
        inspect --release <package> [--trace <identity>]";
@@ -45,7 +46,7 @@ fn refuse(why: &str) -> i32 {
 struct Shown<'a> {
     evidence: Option<&'a str>,
     token: Option<&'a str>,
-    claimed_class: Option<&'a str>,
+    claimed_name: Option<&'a str>,
 }
 
 fn run(a: &[&str]) -> i32 {
@@ -87,7 +88,7 @@ fn run(a: &[&str]) -> i32 {
         match rest {
             ["--evidence", e, more @ ..] => (shown.evidence, rest) = (Some(*e), more),
             ["--token", t, more @ ..] => (shown.token, rest) = (Some(*t), more),
-            ["--as", c, more @ ..] => (shown.claimed_class, rest) = (Some(*c), more),
+            ["--as", c, more @ ..] => (shown.claimed_name, rest) = (Some(*c), more),
             _ => break,
         }
     }
@@ -98,16 +99,13 @@ fn run(a: &[&str]) -> i32 {
         Ok(s) => s,
         Err(why) => return refuse(&format!("snapshot {}: {why}", dir.display())),
     };
-    let (class, token, note) = match identify(&snap, dir, &shown) {
-        Ok(found) => found,
-        Err(why) => return refuse(&why),
-    };
+    let (principal, token, note) = identify(&snap, dir, &shown);
     let refuse_read = |why: String| refuse(&match &note {
         Some(n) => format!("{why} ({n})"),
         None => why,
     });
     match rest {
-        ["--reads"] => match snap.determined(&class, evidence, "declared_reads", &Inputs::new(), |s| {
+        ["--reads"] => match snap.determined(&principal, evidence, "declared_reads", &Inputs::new(), |s| {
             Ok(s.reads().into_iter().map(|(id, d)| {
                 let names = |k: &str| d.get(k).map(|m| m.map().keys().collect::<Vec<_>>().join(", ")).unwrap_or_default();
                 format!("{id}\n  inputs: {}\n  answer: {}", names("inputs"), names("answer"))
@@ -119,7 +117,7 @@ fn run(a: &[&str]) -> i32 {
             }
             Err(why) => refuse_read(why),
         },
-        ["--show", name] => match snap.determined(&class, evidence, &format!("leaf:{name}"), &Inputs::new(), |_| show(dir, name)) {
+        ["--show", name] => match snap.determined(&principal, evidence, &format!("leaf:{name}"), &Inputs::new(), |_| show(dir, name)) {
             Ok(text) => {
                 println!("{text}");
                 0
@@ -139,7 +137,7 @@ fn run(a: &[&str]) -> i32 {
                 };
                 parsed.insert(k.to_string(), v.to_string());
             }
-            match snap.read_as(&class, evidence, read, &parsed) {
+            match snap.read_as(&principal, evidence, read, &parsed) {
                 Ok(answer) => {
                     println!("{}", canonical_text(&answer));
                     0
@@ -154,23 +152,24 @@ fn run(a: &[&str]) -> i32 {
     }
 }
 
-/// The reader's class, the operator token when the reader showed a valid one, and a note on why a
-/// reader that showed something stays unidentified. The claimed profile decides what counts.
-fn identify(snap: &Snapshot, dir: &Path, shown: &Shown) -> Result<(String, Option<String>, Option<String>), String> {
-    match snap.identified_by()?.as_str() {
-        "operator_token" => {
-            let note = shown.claimed_class.map(|c| format!("{} identifies a reader by the operator token, so --as {c} counts for nothing", snap.claimed));
-            match shown.token {
-                Some(t) => match access::operator_token(dir, Path::new(t)) {
-                    Ok(token) => Ok((OPERATOR.into(), Some(token), note)),
-                    Err(why) => Ok((UNIDENTIFIED.into(), None, Some(why))),
-                },
-                None => Ok((UNIDENTIFIED.into(), None, note.or(Some("no --token was given".into())))),
-            }
-        }
-        "declared_by_caller" => Ok((shown.claimed_class.unwrap_or(UNIDENTIFIED).to_string(), None, None)),
-        other => Err(format!("{} identifies a reader by {other}, which this inspector cannot do", snap.claimed)),
+/// The reader's principal, the operator token when the reader showed a valid one, and a note on
+/// why a reader that showed something stays unidentified. The declared platform actors decide what
+/// counts: the token identifies the actor declared with `operator_token`, and `--as` names an actor
+/// declared with `declared_name`.
+fn identify(snap: &Snapshot, dir: &Path, shown: &Shown) -> (String, Option<String>, Option<String>) {
+    if let Some(t) = shown.token {
+        return match access::operator_token(dir, Path::new(t)).and_then(|token| snap.token_holder().map(|actor| (actor, token))) {
+            Ok((actor, token)) => (actor, Some(token), None),
+            Err(why) => (UNIDENTIFIED.into(), None, Some(why)),
+        };
     }
+    if let Some(name) = shown.claimed_name {
+        return match snap.named_actor(name) {
+            Some(actor) => (actor, None, None),
+            None => (UNIDENTIFIED.into(), None, Some(format!("no platform actor {name} is identified by the name a reader gives, so --as {name} counts for nothing"))),
+        };
+    }
+    (UNIDENTIFIED.into(), None, Some("no --token was given".into()))
 }
 
 /// One leaf, found by its name, indented for people.

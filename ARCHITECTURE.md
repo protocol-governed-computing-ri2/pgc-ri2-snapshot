@@ -148,7 +148,7 @@ platform::PBRO_ARTIFACT_BY_IDENTITY
   answer: declaration, kind
 …
 refused: the snapshot declares no read platform::PBRO_EVERYTHING
-refused: a reader of class unidentified has no standing: platform::PPNP_LOCAL_UNSIGNED gives standing to operator (no --token was given)
+refused: the reader unidentified has no standing: platform::PPNP_LOCAL_UNSIGNED gives standing to operator (no --token was given)
 ```
 
 ### What just happened
