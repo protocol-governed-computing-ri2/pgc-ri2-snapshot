@@ -45,7 +45,7 @@ $I $S $A --show platform::PPAU_OWNER
 $I $S $A --serve
 $I --new-token <file>
 $I --release <release package>
-$I --release <release package> --trace webmail::DBCS_SEND_MESSAGE
+$I --release <release package> --trace web_mail::DBCS_SEND_MESSAGE
 ```
 
 | Command | Does |
