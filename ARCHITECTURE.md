@@ -99,7 +99,7 @@ artifacts, and each predecessor release beside it, down the chain (`src/release.
 gives the same identity. `--trace <identity>` then reads the artifact's provenance in the head, and
 finds each question in the packaged ledger and the entry that confirmed each answer in the packaged
 decision log, each by the identity its header declares. The design is
-`pgc-ri2-transformation/doc/RELEASE_PACKAGE.md`.
+`pgc-ri2-transformation/reference/RELEASE_PACKAGE.md`.
 
 ## 6. One condition language, two readers
 
@@ -201,5 +201,5 @@ must fail at the check it targets.
 ## 12. Where the architecture is explained
 
 - `SPECIFICATION.md`: the bytes, for anyone writing a second checker.
-- `pgc-ri2-transformation/doc/CONDITION_LANGUAGE.md`: the condition language.
-- `pgc-ri2-transformation/doc/DESIGN.md`: the snapshot in the spine.
+- `pgc-ri2-transformation/reference/CONDITION_LANGUAGE.md`: the condition language.
+- `pgc-ri2-transformation/reference/DESIGN.md`: the snapshot in the spine.
