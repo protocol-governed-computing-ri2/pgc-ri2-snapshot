@@ -146,31 +146,33 @@ A sealed snapshot is a folder named by its name (§3.5), in a store. In the RI-2
 construction writes it to the store `snapshots/` at the workspace's top, outside every repository. Nobody commits or edits it:
 anyone can rebuild it from the proposal and the lanes, and get the same identity.
 
-**Each leaf's file is named after the leaf's name**, so a person finds a leaf by the identity its
-artifact declares. That name is also the stem of the artifact's authored file:
+**Each system keeps one folder, and each leaf's file is named after the leaf's name**, so a person
+finds a leaf by the identity its artifact declares. That name is also the stem of the artifact's
+authored file:
 
 ```text
-<store>/names.json                          each name, bound to its identity
-<store>/<platform>.<n>/genesis/             the platform release's folder
-<store>/<platform>.<n>/<domain>.<m>/        a domain release's folder, each holding:
-  artifacts/<namespace>/<KIND>/<NAME>.json  each artifact leaf it stores, by its kind and identity
-  components/<namespace>/<NAME>.wasm        each component leaf it stores, named by its identity
-  <part>/                                   one seal of the release, holding:
-    root.json                               the root's bytes
-    projections/<name>.json                 each projection leaf, named by its projection
+<store>/names.json                                    each name, bound to its identity
+<store>/<platform>.<n>/genesis/                       the platform's own system
+<store>/<platform>.<n>/<domain>/                      one folder per domain; each system's folder holds:
+  artifacts/<namespace>/<KIND>/<NAME>/<m>.json        each version of an artifact, under the release that first sealed it
+  components/<namespace>/<NAME>/<m>.wasm              each version of a component, the same way
+  releases/<m>/<part>/                                one seal of release <m>, holding:
+    root.json                                         the root's bytes
+    projections/<name>.json                           each projection leaf, named by its projection
 ```
 
 **Each artifact and component is stored once** (D43). A seal's projections belong to it and sit in
-its folder. Its artifact and component leaves sit in a release folder, which the release's seals
-share. A seal stores a leaf in its own release folder only when no release folder down its
-baseline chain holds the same bytes. Acceptance finds a leaf the same way: in the seal's own
-release folder first, then in the release folder of each seal down its baseline chain, through the
-store's names index, until the bytes match the listed digest. A seal folder therefore needs its
-store; a release package carries its chain and its own names index, so it stands alone.
+its folder. Its artifact and component leaves sit in its system's folder, which every release of
+the system shares. A seal stores a leaf under its own release number only when no release down its
+baseline chain already keeps the same bytes. Acceptance finds a leaf the same way: under the seal's
+own release number first, then under the release of each seal down its baseline chain, through the
+store's names index, until the bytes match the listed digest. A domain seal's chain reaches the
+genesis, so acceptance reads a platform leaf in the genesis folder. A seal folder therefore needs
+its store; a release package carries its chain and its own names index, so it stands alone.
 
 `<KIND>` is the artifact's kind in capitals, so the leaves of one kind sit together. For example,
-the leaf of `platform::PPCN_SNAPSHOT`, a `platform_constitution`, is
-`artifacts/platform/PLATFORM_CONSTITUTION/PPCN_SNAPSHOT.json`. A namespace and a kind hold
+the leaf of `platform::PPCN_SNAPSHOT`, a `platform_constitution`, sealed by the genesis of
+`local_unsigned.0`, is `artifacts/platform/PLATFORM_CONSTITUTION/PPCN_SNAPSHOT/0.json`. A namespace and a kind hold
 lowercase letters, digits and underscores, and a name holds capitals, digits and underscores, so no
 path can leave the folder.
 
@@ -181,9 +183,14 @@ trusts only the digest it recomputes from the bytes.
 an operating system or an editor keeps, such as `.DS_Store`. No leaf path starts with `.`, and
 nothing reads a file the root does not list, so acceptance passes over hidden files.
 
+**Totality covers the system's folder too.** Under its own release number, a system's folder keeps
+only the artifact and component bytes a seal of that release lists. A file named by no release
+number, such as `01.json`, belongs to no release, and acceptance refuses it.
+
 Sealing writes the seal's folder under a temporary name and renames it when complete. It writes
-the leaves it stores into the release folder first, so a seal never names a leaf that is not on
-disk. A development seal that replaces another removes the leaves only the replaced seal listed.
+the leaves it stores into the system's folder first, so a seal never names a leaf that is not on
+disk. A development seal that replaces another removes the leaves only the replaced seal listed,
+and an artifact's folder that keeps no version any more.
 
 ### 3.5 Names
 
@@ -194,8 +201,11 @@ builds: `0` for the full ledger, `n` for `CR_n`. A seal's name adds the part it 
 `local_unsigned.0:policy`, `address_book.0@local_unsigned.0:binding`. A proposal names its release, and each seal adds the
 first part it changes.
 
-**Each child of a platform release's folder holds one system's seals.** `genesis/` holds the
-platform's own, and `<domain>.<m>/` each domain's. So no domain may be named `genesis`.
+**Each child of a platform release's folder holds one system.** `genesis/` holds the platform's
+own, and `<domain>/` each domain's, with every release of it. So no domain may be named `genesis`.
+A seal's folder is its system's folder, then `releases/<m>/<part>/`, where `<m>` is the number of
+its release name: `local_unsigned.0:policy` sits in `local_unsigned.0/genesis/releases/0/policy/`, and
+`address_book.3@local_unsigned.1:binding` in `local_unsigned.1/address_book/releases/3/binding/`.
 
 **The store's names index binds each name to one identity.** `names.json` is a canonical list of
 `{identity, name}`, sorted by name. A name on a platform at release 0 is development: sealing it
@@ -211,7 +221,8 @@ Acceptance trusts no recorded value. It refuses the snapshot whole at the first 
    Its members are sorted and distinct, each member's parts are in order and distinct, no part is
    empty, and each part's digest equals the digest of its leaf entries.
 2. **Integrity.** Each listed leaf exists at the path its type and name give, in the seal's folder
-   for a projection and in a release folder down its chain for an artifact or a component (§3.4),
+   for a projection and, for an artifact or a component, in its system's folder under a release down
+   its chain (§3.4),
    its digest equals its listed digest, and its bytes are canonical, except a component's. An artifact leaf
    declares the identity and the kind it is listed under.
 3. **Totality.** The seal's folder holds `root.json` and its listed projections, and its release

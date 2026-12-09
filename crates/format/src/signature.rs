@@ -138,7 +138,7 @@ mod tests {
 
     fn snapshot(store: &Path) -> PathBuf {
         let root = b"{\"format\":\"test\",\"name\":\"local_unsigned.0:policy\"}";
-        let dir = store.join("local_unsigned.0").join("genesis").join("policy");
+        let dir = store.join("local_unsigned.0/genesis/releases/0/policy");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("root.json"), root).unwrap();
         dir

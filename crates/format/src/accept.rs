@@ -103,25 +103,51 @@ fn root_of(dir: &Path) -> Result<(String, Value), String> {
     Ok((id, root))
 }
 
-/// Whether a leaf of this type is stored once in a release folder, shared by the seals of the
-/// release, rather than in the seal's own folder (D43). Artifacts and components are; a projection
-/// belongs to its seal.
+/// Whether a leaf of this type is stored once in its system's folder, shared by every seal that
+/// lists those bytes, rather than in the seal's own folder (D43). Artifacts and components are; a
+/// projection belongs to its seal.
 pub fn shared(leaf_type: &str) -> bool {
     leaf_type != "projection"
 }
 
-/// The release folders that may hold a seal's artifact and component leaves, nearest first: the
-/// seal's own release folder, then the release folder of each seal down its baseline chain, as far
-/// as the store's names index follows it (D43). A leaf is stored once, in the folder of the first
-/// release that sealed those bytes, and every later seal reads it there.
-pub fn holders(dir: &Path) -> Result<Vec<PathBuf>, String> {
-    let mut out: Vec<PathBuf> = Vec::new();
+/// Where a release stores the artifact and component leaves it first sealed: its system's folder,
+/// and the release number that names each stored file (D43).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Holder {
+    pub system: PathBuf,
+    pub release: u64,
+}
+
+impl Holder {
+    /// The holder of the seal a name gives, in a store.
+    pub fn of_name(store: &Path, name: &str) -> Result<Holder, String> {
+        Ok(Holder { system: store.join(crate::names::system_folder(name)?), release: crate::names::release_number(name)? })
+    }
+
+    /// The holder of a sealed snapshot's folder, from the name its root declares.
+    pub fn of(dir: &Path) -> Result<Holder, String> {
+        let (_, name, store) = crate::names::placed(dir)?;
+        Holder::of_name(&store, &name)
+    }
+
+    /// The file this holder keeps a shared leaf in, relative to its system's folder.
+    pub fn path(&self, leaf_type: &str, name: &str, kind: Option<&str>) -> Result<PathBuf, String> {
+        leaf_path(leaf_type, name, kind, self.release).map_err(|r| r.0)
+    }
+}
+
+/// The holders that may keep a seal's artifact and component leaves, nearest first: the seal's own
+/// release, then the release of each seal down its baseline chain, as far as the store's names
+/// index follows it (D43). A leaf is stored once, under the number of the first release that sealed
+/// those bytes, and every later seal reads it there.
+pub fn holders(dir: &Path) -> Result<Vec<Holder>, String> {
+    let mut out: Vec<Holder> = Vec::new();
     let mut seen = BTreeSet::new();
     let mut at = dir.to_path_buf();
     loop {
-        let release = at.parent().ok_or_else(|| format!("{} sits in no release folder", at.display()))?.to_path_buf();
-        if !out.contains(&release) {
-            out.push(release);
+        let holder = Holder::of(&at)?;
+        if !out.contains(&holder) {
+            out.push(holder);
         }
         let (id, root) = root_of(&at)?;
         let baseline = root.at(&["provenance", "baseline"]).and_then(Value::as_str).unwrap_or("none");
@@ -138,55 +164,78 @@ pub fn holders(dir: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 /// Read one listed leaf and check its digest against the root. A projection sits in the seal's
-/// folder; an artifact or a component sits in the nearest release folder that holds those bytes.
-fn read_listed(dir: &Path, holders: &[PathBuf], l: &Value) -> Result<Leaf, String> {
+/// folder; an artifact or a component sits with the nearest holder that keeps those bytes.
+fn read_listed(dir: &Path, holders: &[Holder], l: &Value) -> Result<Leaf, String> {
     let d = l.get("digest").and_then(Value::as_str).ok_or("integrity: a leaf without a digest")?;
     let name = l.get("name").and_then(Value::as_str).unwrap_or("");
     let leaf_type = l.get("type").and_then(Value::as_str).unwrap_or("");
     let kind = l.get("kind").and_then(Value::as_str);
-    let path = leaf_path(leaf_type, name, kind).map_err(|r| format!("integrity: {}", r.0))?;
-    let bytes = if shared(leaf_type) {
-        holders.iter().find_map(|h| std::fs::read(h.join(&path)).ok().filter(|b| digest(b) == d))
-            .ok_or_else(|| format!("integrity: leaf {name} ({}) with digest {d} is in no release folder down the chain", path.display()))?
+    let integrity = |e: String| format!("integrity: {e}");
+    let (path, bytes) = if shared(leaf_type) {
+        let mut found = None;
+        for h in holders {
+            let path = h.path(leaf_type, name, kind).map_err(integrity)?;
+            if let Some(b) = std::fs::read(h.system.join(&path)).ok().filter(|b| digest(b) == d) {
+                found = Some((path, b));
+                break;
+            }
+        }
+        found.ok_or_else(|| format!("integrity: leaf {name} with digest {d} is kept by no release down the chain"))?
     } else {
+        let path = leaf_path(leaf_type, name, kind, 0).map_err(|r| integrity(r.0))?;
         let bytes = std::fs::read(dir.join(&path)).map_err(|e| format!("integrity: leaf {name} ({}): {e}", path.display()))?;
         if digest(&bytes) != d {
             return Err(format!("integrity: leaf {name} has digest {}, the root lists {d}", digest(&bytes)));
         }
-        bytes
+        (path, bytes)
     };
     Ok(Leaf { name: name.into(), leaf_type: leaf_type.into(), kind: kind.map(String::from), path, digest: d.into(), bytes })
 }
 
-/// The artifact and component files of a release folder that no seal in it lists with those bytes
-/// (D43). Acceptance refuses a release folder that holds any; construction removes them once a
+/// The artifact and component files a holder keeps that no seal of its release lists with those
+/// bytes (D43), relative to its system's folder. A file named by no release number counts too.
+/// Acceptance refuses a release whose holder keeps any; construction removes them once a
 /// development seal replaces the seal that listed them.
-pub fn unlisted(release: &Path) -> Result<Vec<PathBuf>, String> {
+pub fn unlisted(h: &Holder) -> Result<Vec<PathBuf>, String> {
     let mut listed_here: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
-    for e in std::fs::read_dir(release).map_err(|e| format!("{}: {e}", release.display()))? {
-        let seal = e.map_err(|e| e.to_string())?.path();
-        if !seal.join("root.json").is_file() {
-            continue;
-        }
-        let (_, root) = root_of(&seal)?;
-        for l in listed(&root)? {
-            let leaf_type = l.get("type").and_then(Value::as_str).unwrap_or("");
-            if !shared(leaf_type) {
+    let seals = h.system.join(crate::names::RELEASES).join(h.release.to_string());
+    if seals.is_dir() {
+        for e in std::fs::read_dir(&seals).map_err(|e| format!("{}: {e}", seals.display()))? {
+            let seal = e.map_err(|e| e.to_string())?.path();
+            if !seal.join("root.json").is_file() {
                 continue;
             }
-            let path = leaf_path(leaf_type, l.get("name").and_then(Value::as_str).unwrap_or(""), l.get("kind").and_then(Value::as_str)).map_err(|r| r.0)?;
-            listed_here.entry(path).or_default().insert(l.get("digest").and_then(Value::as_str).unwrap_or("").to_string());
+            let (_, root) = root_of(&seal)?;
+            for l in listed(&root)? {
+                let leaf_type = l.get("type").and_then(Value::as_str).unwrap_or("");
+                if !shared(leaf_type) {
+                    continue;
+                }
+                let path = h.path(leaf_type, l.get("name").and_then(Value::as_str).unwrap_or(""), l.get("kind").and_then(Value::as_str))?;
+                listed_here.entry(path).or_default().insert(l.get("digest").and_then(Value::as_str).unwrap_or("").to_string());
+            }
         }
     }
     let mut present = Vec::new();
     for folder in ["artifacts", "components"] {
-        if release.join(folder).is_dir() {
-            files_under(release, &release.join(folder), &mut present).map_err(|e| e.to_string())?;
+        if h.system.join(folder).is_dir() {
+            files_under(&h.system, &h.system.join(folder), &mut present).map_err(|e| e.to_string())?;
         }
     }
     let mut out = Vec::new();
     for p in present {
-        let bytes = std::fs::read(release.join(&p)).map_err(|e| e.to_string())?;
+        // a file of another release is that release's to answer for; a file named by no release
+        // number, such as `01.json` or `x.json`, belongs to none
+        let stem = p.file_stem().and_then(|n| n.to_str()).unwrap_or("");
+        match stem.parse::<u64>() {
+            Ok(m) if stem == m.to_string() && m != h.release => continue,
+            Ok(m) if stem == m.to_string() => {}
+            _ => {
+                out.push(p);
+                continue;
+            }
+        }
+        let bytes = std::fs::read(h.system.join(&p)).map_err(|e| e.to_string())?;
         if !listed_here.get(&p).is_some_and(|ds| ds.contains(&digest(&bytes))) {
             out.push(p);
         }
@@ -255,12 +304,13 @@ pub fn check(dir: &Path) -> Result<Checked, String> {
         let extra: Vec<String> = present.iter().filter(|p| !expected.contains(p)).map(|p| p.display().to_string()).collect();
         return Err(format!("totality: the folder holds files the root does not list: {}", extra.join(", ")));
     }
-    // The release folder holds the artifacts and components its seals store, and nothing else (D43).
-    let release = dir.parent().ok_or("totality: the snapshot sits in no release folder")?;
-    let extra = unlisted(release)?;
+    // The system's folder keeps, under this release's number, only the artifacts and components the
+    // release's seals list (D43).
+    let holder = Holder::of(dir)?;
+    let extra = unlisted(&holder)?;
     if !extra.is_empty() {
         let shown: Vec<String> = extra.iter().map(|p| p.display().to_string()).collect();
-        return Err(format!("totality: the release folder holds files no seal of it lists: {}", shown.join(", ")));
+        return Err(format!("totality: {} keeps files no seal of release {} lists: {}", holder.system.display(), holder.release, shown.join(", ")));
     }
     let Some(profile) = profile else {
         return Err(format!("claimed profile: {claimed} is not a platform profile leaf of this snapshot"));
