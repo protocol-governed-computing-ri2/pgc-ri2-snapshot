@@ -133,7 +133,7 @@ Each evaluation runs within a step budget, and any error is a fault. An error ne
 W=~/protocol-governed-computing-ri2
 S=$(dirname $(grep -l '"proposal":"GENESIS_LOCAL_UNSIGNED","proposed_by":"platform_architect","seals":\["platform.binding"\]' $W/snapshots/*/root.json))
 I=$W/pgc-ri2-snapshot/target/release/inspect
-A="--evidence $W/evidence --token $W/state/platform/operator.token"
+A="--evidence $W/evidence --token $W/data/platform/operator.token"
 $I $S $A --reads
 $I $S $A platform::PBRO_EVERYTHING x=1
 $I $S --evidence $W/evidence --reads

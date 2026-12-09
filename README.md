@@ -37,7 +37,7 @@ cargo test
 ```sh
 I=target/release/inspect
 S=../snapshots/<identity>
-A="--evidence ../evidence --token ../state/platform/operator.token"
+A="--evidence ../evidence --token ../data/platform/operator.token"
 $I $S $A --reads
 $I $S $A platform::PBRO_ARTIFACTS_BY_KIND kind=authority
 $I $S $A platform::PBRO_DETERMINATIONS_ABOUT identity=platform::PPNP_LOCAL_UNSIGNED
