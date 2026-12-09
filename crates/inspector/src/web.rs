@@ -280,7 +280,7 @@ impl Page<'_> {
             let ids = v.map(|l| l.strs()).unwrap_or_default();
             if ids.is_empty() { "<span class=muted>—</span>".to_string() } else { ids.iter().map(|i| short(i)).collect::<Vec<_>>().join("<br>") }
         };
-        let mut body = String::from("<p class=muted>Each row is one operation, found from its workflow by reference: the intent it runs, the ingress and egress that name that intent, the contracts its steps go through, the capabilities that realize them, their bindings and the events it announces. A dash is an absence the ledger decided; under each heading are the ledger questions that decide that column. Law N1 makes each name mirror the reference behind it.</p>");
+        let mut body = String::from("<p class=muted>Each row is one operation, found from its workflow by reference: the ingress and egress it names, the contracts its steps go through, the capabilities that realize them, their bindings and the events it announces. A dash is an absence the ledger decided; under each heading are the ledger questions that decide that column. Law N1 makes each name mirror the reference behind it.</p>");
         if systems.is_empty() {
             body.push_str("<p>This snapshot holds no workflow.</p>");
         }
@@ -289,8 +289,8 @@ impl Page<'_> {
             let rows = a.get("operations").map(|l| l.list().to_vec()).unwrap_or_default();
             let head = |label: &str, column: &str| format!("<th>{label}<br><span class=muted>{}</span></th>",
                 esc(&a.at(&["decided_by", column]).map(|l| l.strs().join(", ")).unwrap_or_default()));
-            body.push_str(&format!("<h2>{}</h2><table><tr>{}{}{}{}{}{}{}{}</tr>", esc(&sys),
-                head("Workflow", "workflow"), head("Intent", "intent"), head("Ingress", "ingress"), head("Egress", "egress"),
+            body.push_str(&format!("<h2>{}</h2><table><tr>{}{}{}{}{}{}{}</tr>", esc(&sys),
+                head("Workflow", "workflow"), head("Ingress", "ingress"), head("Egress", "egress"),
                 head("Steps", "steps"), head("Capabilities", "capabilities"), head("Bindings", "bindings"), head("Events", "announces")));
             let mut seen: BTreeMap<String, usize> = BTreeMap::new();
             for r in &rows {
@@ -300,8 +300,8 @@ impl Page<'_> {
                     }
                 }
                 body.push_str(&format!(
-                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-                    short(r.str_at(&["workflow"]).unwrap_or("")), short(r.str_at(&["intent"]).unwrap_or("")),
+                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                    short(r.str_at(&["workflow"]).unwrap_or("")),
                     cell(r.get("ingress")), cell(r.get("egress")), cell(r.get("steps")), cell(r.get("capabilities")),
                     cell(r.get("bindings")), cell(r.get("announces"))
                 ));

@@ -176,7 +176,7 @@ impl Snapshot {
     }
 
     /// Every operation of one system, found by reference from its workflow, one row each: the
-    /// intent it runs, the ingress and egress that name that intent, the contracts its steps go
+    /// ingress and egress the workflow names, the contracts its steps go
     /// through in order, the capabilities that realize them, the bindings of those capabilities, the
     /// events it announces. An empty list is an absence the ledger decided. Beside the rows: each
     /// artifact of these kinds in the system that no workflow reaches, and for each column the ledger
@@ -191,21 +191,19 @@ impl Snapshot {
         let mut rows = Vec::new();
         let mut reached: BTreeSet<String> = BTreeSet::new();
         for wf in self.of_kind("workflow").into_iter().filter(own) {
-            let intent = field(&wf, "intent").unwrap_or_default();
             let steps: Vec<String> = decl(&wf).and_then(|d| d.get("steps")).map(Value::list).unwrap_or(&[]).iter()
                 .filter_map(|st| st.str_at(&["contract"]).map(String::from)).collect();
             let capabilities = naming(&["domain_capability_side_effect", "domain_capability_transform"], "realizes", &steps);
             let bindings = naming(&["domain_execution_runtime_binding"], "capability", &capabilities);
-            let ingress = naming(&["transport_ingress"], "intent", &[intent.clone()]);
-            let egress = naming(&["transport_egress"], "intent", &[intent.clone()]);
+            let ingress: Vec<String> = field(&wf, "ingress").into_iter().collect();
+            let egress: Vec<String> = field(&wf, "egress").into_iter().collect();
             let announces: Vec<String> = decl(&wf).and_then(|d| d.get("announces")).map(|l| l.strs().into_iter().map(String::from).collect()).unwrap_or_default();
-            for x in [vec![wf.clone(), intent.clone()], ingress.clone(), egress.clone(), steps.clone(), capabilities.clone(), bindings.clone(), announces.clone()].concat() {
+            for x in [vec![wf.clone()], ingress.clone(), egress.clone(), steps.clone(), capabilities.clone(), bindings.clone(), announces.clone()].concat() {
                 reached.insert(x);
             }
             let list = |v: Vec<String>| Value::List(v.into_iter().map(|x| s(&x)).collect());
             rows.push(map(vec![
                 ("workflow", s(&wf)),
-                ("intent", s(&intent)),
                 ("ingress", list(ingress)),
                 ("egress", list(egress)),
                 ("steps", list(steps)),
@@ -214,11 +212,11 @@ impl Snapshot {
                 ("announces", list(announces)),
             ]));
         }
-        let kinds = ["intent", "transport_ingress", "transport_egress", "capability_contract", "domain_capability_side_effect",
+        let kinds = ["transport_ingress", "transport_egress", "capability_contract", "domain_capability_side_effect",
                      "domain_capability_transform", "domain_execution_runtime_binding", "domain_event"];
         let unreached = kinds.iter().flat_map(|k| self.of_kind(k)).filter(|i| own(i) && !reached.contains(i)).map(|i| s(&i)).collect();
-        let columns: [(&str, &[&str]); 8] = [
-            ("workflow", &["workflow"]), ("intent", &["intent"]), ("ingress", &["transport_ingress"]), ("egress", &["transport_egress"]),
+        let columns: [(&str, &[&str]); 7] = [
+            ("workflow", &["workflow"]), ("ingress", &["transport_ingress"]), ("egress", &["transport_egress"]),
             ("steps", &["capability_contract"]), ("capabilities", &["domain_capability_side_effect", "domain_capability_transform"]),
             ("bindings", &["domain_execution_runtime_binding"]), ("announces", &["domain_event"]),
         ];
@@ -310,15 +308,15 @@ impl Snapshot {
                     let id = input("identity")?;
                     known(id)?;
                     let mut writers = Vec::new();
-                    for intent in self.of_kind("intent") {
-                        let decl = self.artifacts[&intent].get("declaration");
+                    for workflow in self.of_kind("workflow") {
+                        let decl = self.artifacts[&workflow].at(&["declaration", "intent"]);
                         let operation = decl.and_then(|d| d.get("operation")).cloned().unwrap_or(s(""));
                         for a in decl.and_then(|d| d.get("affects")).map(Value::list).unwrap_or(&[]) {
                             if a.str_at(&["target"]) != Some(id) {
                                 continue;
                             }
                             let mut entry = Map::default();
-                            entry.insert("intent".into(), s(&intent));
+                            entry.insert("workflow".into(), s(&workflow));
                             entry.insert("operation".into(), operation.clone());
                             for (k, v) in a.as_map().map(|m| m.0.clone()).unwrap_or_default() {
                                 if k != "target" {
@@ -337,17 +335,17 @@ impl Snapshot {
                     if known(id)?.str_at(&["kind"]) != Some("object_type") {
                         return Err(format!("{id} is no object type, so it has no lifecycle"));
                     }
-                    let intents = self.of_kind("intent");
-                    let takes = |by: &str| intents.iter().find(|i| {
-                        let d = self.artifacts[i.as_str()].get("declaration");
+                    let workflows = self.of_kind("workflow");
+                    let takes = |by: &str| workflows.iter().find(|w| {
+                        let d = self.artifacts[w.as_str()].at(&["declaration", "intent"]);
                         d.and_then(|d| d.str_at(&["operation"])) == Some(by)
                             && d.and_then(|d| d.get("affects")).map(Value::list).unwrap_or(&[]).iter().any(|a| a.str_at(&["target"]) == Some(id))
                     }).cloned();
                     let lifecycle = self.artifacts[id].at(&["declaration", "lifecycle", "transitions"]).map(Value::list).unwrap_or(&[]);
                     Value::List(lifecycle.iter().map(|t| {
                         let mut entry = t.as_map().cloned().unwrap_or_default();
-                        if let Some(i) = t.str_at(&["by"]).and_then(takes) {
-                            entry.insert("intent".into(), s(&i));
+                        if let Some(w) = t.str_at(&["by"]).and_then(takes) {
+                            entry.insert("workflow".into(), s(&w));
                         }
                         Value::Map(entry)
                     }).collect())
