@@ -76,8 +76,8 @@ lists its leaves. The projections cover the whole snapshot, so the root lists th
 | `component` | The component's identity | The component's bytes, as built |
 
 **Each component the snapshot binds is a component leaf.** An execution runtime binding (`PERB` or
-`DERB`) names a capability and its module's digest, and the leaf takes the capability's identity. Construction reads
-each module from the module store it is given, by digest, and refuses to seal one whose bytes
+`DERB`) names a capability and its component's digest, and the leaf takes the capability's identity. Construction reads
+each component from the component store it is given, by digest, and refuses to seal one whose bytes
 differ. A component leaf and an artifact leaf may share a name; the root keeps them apart by type.
 
 The `canonical_form` projection adds no leaf: the artifact leaves are the canonical forms.
@@ -101,7 +101,7 @@ and for inspection, and appears in no projection (SU-7):
 - **`execution_plan`**: a mapping `{debug_log, operations, workflows}`, every name written as its
   address and `0` for none (`platform::PPPJ_EXECUTION_PLAN` gives its fields). `debug_log` names
   the debug log in force and the lines it keeps. Each operation lists the actors its namespace
-  declares. Module digests stay as written. The runtime checks the plan's structure before it runs
+  declares. Component digests stay as written. The runtime checks the plan's structure before it runs
   anything, and refuses a plan that fails the check.
 
 ### 3.3 The root
@@ -240,7 +240,7 @@ Acceptance trusts no recorded value. It refuses the snapshot whole at the first 
      its identity, made by the key the verifier trusts (§5).
 
    Acceptance also checks that each component the snapshot binds in force is a component leaf whose
-   digest is the module digest its binding names. The runtime loads modules only from these leaves.
+   digest is the component digest its binding names. The runtime loads components only from these leaves.
 
    Acceptance refuses a snapshot whose profile names a check it cannot perform. It reports the
    items the profile lists as `pending`.
