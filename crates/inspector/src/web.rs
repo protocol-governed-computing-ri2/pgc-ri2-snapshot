@@ -1,18 +1,33 @@
 //! The web page: the same declared reads, for people.
 //!
 //! The server listens on 127.0.0.1 only, as the profile's read surface requires
-//! (`reach: local_read_tool_on_same_host`, `openness: operator_only`), and answers GET requests
-//! only. Every page asks the snapshot's declared reads and shows their answers, so a page can show
-//! nothing a read cannot answer. Add `?json` to any page to see the answers it used. The page loads
-//! nothing from the network and runs no script.
+//! (`reach: local_read_tool_on_same_host`), and answers GET requests only. Every page asks the
+//! snapshot's declared reads and shows their answers, so a page can show nothing a read cannot
+//! answer. Add `?json` to any page to see the answers it used. The page loads nothing from the
+//! network and runs no script.
+//!
+//! **Reaching 127.0.0.1 gives no standing (AI-18).** When a platform actor is declared with
+//! `operator_token`, the server starts only with that token, and prints one address that carries
+//! it. The browser shows the token once, in `?token=`, and the server keeps it in a cookie after
+//! that. `?as=` names an actor declared with `declared_name`. Every other request is unidentified,
+//! and gets a refusal with a record unless the profile gives every caller standing.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::path::Path;
 
 use pgc_ri2_snapshot_format::Value;
+use pgc_ri2_snapshot_inspector::access::{same_token, UNIDENTIFIED};
 use pgc_ri2_snapshot_inspector::{canonical_text, map, pretty, Inputs, Snapshot};
 
-pub fn serve(snap: &Snapshot, port: u16) -> i32 {
+const COOKIE: &str = "ri2_token";
+
+pub fn serve(snap: &Snapshot, port: u16, token: Option<String>, evidence: &Path) -> i32 {
+    if let (Ok(actor), None) = (snap.token_holder(), &token) {
+        println!("refused: the operator token identifies {actor}, and the page needs it: give --token <file>");
+        return 1;
+    }
     let listener = match TcpListener::bind(("127.0.0.1", port)) {
         Ok(l) => l,
         Err(e) => {
@@ -20,28 +35,57 @@ pub fn serve(snap: &Snapshot, port: u16) -> i32 {
             return 1;
         }
     };
-    println!("serving snapshot {} at http://127.0.0.1:{port}/", snap.identity);
+    match &token {
+        Some(t) => println!("serving snapshot {} at http://127.0.0.1:{port}/?token={t}", snap.identity),
+        None => println!("serving snapshot {} at http://127.0.0.1:{port}/", snap.identity),
+    }
     for stream in listener.incoming() {
         if let Ok(stream) = stream {
-            let _ = handle(snap, stream);
+            let _ = handle(snap, stream, token.as_deref(), evidence);
         }
     }
     0
 }
 
-fn handle(snap: &Snapshot, mut stream: TcpStream) -> std::io::Result<()> {
+/// The reader's principal: the actor the operator token identifies, when the request shows the
+/// token in its query or its cookie; the actor it names in `?as=`, when that actor is declared with
+/// `declared_name`; otherwise unidentified. The flag says whether to keep the token in a cookie.
+fn reader(snap: &Snapshot, request: &str, query: &str, token: Option<&str>) -> (String, bool) {
+    let in_query = query.split('&').filter_map(|q| q.split_once('=')).find(|(k, _)| *k == "token").map(|(_, v)| decode(v));
+    let in_cookie = request.lines().filter_map(|l| l.split_once(':')).filter(|(k, _)| k.eq_ignore_ascii_case("cookie"))
+        .flat_map(|(_, v)| v.split(';').map(str::trim).filter_map(|c| c.split_once('=')).collect::<Vec<_>>())
+        .find(|(k, _)| *k == COOKIE).map(|(_, v)| v.to_string());
+    if let (Some(t), Ok(actor)) = (token, snap.token_holder()) {
+        if in_query.as_deref().is_some_and(|q| same_token(q, t)) {
+            return (actor, true);
+        }
+        if in_cookie.as_deref().is_some_and(|c| same_token(c, t)) {
+            return (actor, false);
+        }
+    }
+    let named = query.split('&').filter_map(|q| q.split_once('=')).find(|(k, _)| *k == "as").and_then(|(_, v)| snap.named_actor(&decode(v)));
+    (named.unwrap_or_else(|| UNIDENTIFIED.into()), false)
+}
+
+fn handle(snap: &Snapshot, mut stream: TcpStream, token: Option<&str>, evidence: &Path) -> std::io::Result<()> {
     let mut buf = [0u8; 8192];
     let n = stream.read(&mut buf)?;
     let request = String::from_utf8_lossy(&buf[..n]);
     let mut parts = request.split_whitespace();
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or("/"));
+    let query = target.split_once('?').map_or("", |(_, q)| q);
+    let (principal, keep) = reader(snap, &request, query, token);
     let (status, kind, body) = if method != "GET" {
         ("405 Method Not Allowed", "text/plain", "The inspector answers GET requests only.\n".to_string())
     } else {
-        route(snap, target)
+        route(snap, target, &principal, evidence)
+    };
+    let cookie = match (keep, token) {
+        (true, Some(t)) => format!("Set-Cookie: {COOKIE}={t}; Path=/; HttpOnly; SameSite=Strict\r\n"),
+        _ => String::new(),
     };
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\n{cookie}Cache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(head.as_bytes())?;
@@ -79,21 +123,28 @@ fn decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn route(snap: &Snapshot, target: &str) -> (&'static str, &'static str, String) {
+fn route(snap: &Snapshot, target: &str, principal: &str, evidence: &Path) -> (&'static str, &'static str, String) {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let path = decode(path);
     let json = query.split('&').any(|q| q == "json");
+    // A reader without standing gets one refusal, with its record, and no page (SM-13).
+    if snap.standing(principal).is_err() {
+        let why = snap.determined(principal, evidence, &format!("page:{path}"), &Inputs::new(), |_| Ok(())).err().unwrap_or_default();
+        return ("403 Forbidden", "text/html", layout("Refused", &format!("<p class=refused>refused: {}</p>", esc(&why))));
+    }
     if let Some(read) = path.strip_prefix("/read/") {
-        let inputs: Inputs = query.split('&').filter_map(|q| q.split_once('=')).map(|(k, v)| (decode(k), decode(v))).collect();
-        return match snap.answer(read, &inputs) {
+        let inputs: Inputs = query.split('&').filter_map(|q| q.split_once('=')).filter(|(k, _)| !["token", "as"].contains(k))
+            .map(|(k, v)| (decode(k), decode(v))).collect();
+        return match snap.read_as(principal, evidence, read, &inputs) {
             Ok(a) => ("200 OK", "application/json", canonical_text(&a) + "\n"),
             Err(why) => ("400 Bad Request", "application/json", canonical_text(&map(vec![("refused", Value::Str(why))])) + "\n"),
         };
     }
-    let mut page = Page { snap, used: Vec::new() };
+    let mut page = Page { snap, used: Vec::new(), principal, evidence };
     let built = match path.as_str() {
         "/" => page.overview(),
         "/kinds" => page.kinds(),
+        "/operations" => page.operations(),
         p => match p.split_once('/').map(|(_, r)| r).and_then(|r| r.split_once('/')) {
             Some(("kind", k)) => page.kind(k),
             Some(("artifact", id)) => page.artifact(id),
@@ -109,6 +160,11 @@ fn route(snap: &Snapshot, target: &str) -> (&'static str, &'static str, String) 
         Ok((title, body)) => ("200 OK", "text/html", layout(&title, &body)),
         Err(why) => ("400 Bad Request", "text/html", layout("Refused", &format!("<p class=refused>refused: {}</p>", esc(&why)))),
     }
+}
+
+/// A kind's group: its lane, or its binding part when it belongs to no lane (D41).
+fn group(e: &Value) -> Option<&str> {
+    e.str_at(&["lane"]).or_else(|| e.str_at(&["part"]))
 }
 
 fn esc(s: &str) -> String {
@@ -153,7 +209,7 @@ fn linked(text: &str) -> String {
 fn layout(title: &str, body: &str) -> String {
     format!(
         "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">\
-<title>{t} · inspect</title><style>{css}</style></head><body><header><a href=\"/\">Snapshot</a> · <a href=\"/kinds\">Kinds map</a></header>\
+<title>{t} · inspect</title><style>{css}</style></head><body><header><a href=\"/\">Snapshot</a> · <a href=\"/kinds\">Kinds map</a> · <a href=\"/operations\">Atoms</a></header>\
 <main><h1>{t}</h1>{body}</main></body></html>",
         t = esc(title),
         css = CSS
@@ -173,6 +229,9 @@ th{color:var(--muted);font-weight:600}code,pre{font:13px/1.45 ui-monospace,Menlo
 struct Page<'a> {
     snap: &'a Snapshot,
     used: Vec<Value>,
+    /// The reader's principal, and the folder each read's record goes to.
+    principal: &'a str,
+    evidence: &'a Path,
 }
 
 impl Page<'_> {
@@ -180,7 +239,7 @@ impl Page<'_> {
     fn ask(&mut self, fields: &[&str], inputs: &[(&str, &str)]) -> Result<Value, String> {
         let read = self.snap.read_answering(fields)?;
         let inputs: Inputs = inputs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        let answer = self.snap.answer(&read, &inputs)?;
+        let answer = self.snap.read_as(self.principal, self.evidence, &read, &inputs)?;
         self.used.push(map(vec![
             ("read", Value::Str(read)),
             ("inputs", Value::Map(pgc_ri2_snapshot_format::Map(inputs.iter().map(|(k, v)| (k.clone(), Value::Str(v.clone()))).collect()))),
@@ -206,6 +265,77 @@ impl Page<'_> {
         Ok(self.artifact_read(&vocab)?.get("declaration").cloned().unwrap_or(Value::List(vec![])))
     }
 
+    /// One table per system: a row per workflow, a column per kind, each cell the artifacts the
+    /// workflow reaches by reference, and a dash where the ledger decided there are none.
+    fn operations(&mut self) -> Result<(String, String), String> {
+        let mut systems: Vec<String> = Vec::new();
+        for wf in self.identities("workflow")? {
+            let ns = wf.split_once("::").map(|(n, _)| n.to_string()).unwrap_or_default();
+            if !systems.contains(&ns) {
+                systems.push(ns);
+            }
+        }
+        let short = |id: &str| format!("<a href=\"/artifact/{0}\"><code>{1}</code></a>", esc(id), esc(id.split_once("::").map(|(_, n)| n).unwrap_or(id)));
+        let cell = |v: Option<&Value>| {
+            let ids = v.map(|l| l.strs()).unwrap_or_default();
+            if ids.is_empty() { "<span class=muted>—</span>".to_string() } else { ids.iter().map(|i| short(i)).collect::<Vec<_>>().join("<br>") }
+        };
+        let mut body = String::from("<p class=muted>Each row is one atom, grouped under the subdomain that owns it, and found from its workflow by reference: the ingress and egress it names, the contracts its steps go through, the capabilities that realize them, their bindings and the events it announces. A dash is an absence the ledger decided; under each heading are the ledger questions that decide that column. Law N1 makes each name mirror the reference behind it.</p>");
+        if systems.is_empty() {
+            body.push_str("<p>This snapshot holds no workflow.</p>");
+        }
+        for sys in systems {
+            let a = self.ask(&["operations", "unreached", "decided_by"], &[("system", &sys)])?;
+            let rows = a.get("operations").map(|l| l.list().to_vec()).unwrap_or_default();
+            let head = |label: &str, column: &str| format!("<th>{label}<br><span class=muted>{}</span></th>",
+                esc(&a.at(&["decided_by", column]).map(|l| l.strs().join(", ")).unwrap_or_default()));
+            body.push_str(&format!("<h2>{}</h2>", esc(&sys)));
+            // one table per subdomain, in the order the atoms first name them (paper 03)
+            let mut subdomains: Vec<String> = Vec::new();
+            for r in &rows {
+                let sd = r.str_at(&["subdomain"]).unwrap_or("").to_string();
+                if !subdomains.contains(&sd) {
+                    subdomains.push(sd);
+                }
+            }
+            let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+            for sd in &subdomains {
+                let title = if sd.is_empty() { "<span class=muted>no subdomain</span>".to_string() } else { format!("Subdomain {}", short(sd)) };
+                body.push_str(&format!("<h3>{title}</h3><table><tr>{}{}{}{}{}{}{}<th>Reads</th></tr>",
+                    head("Workflow", "workflow"), head("Ingress", "ingress"), head("Egress", "egress"),
+                    head("Steps", "steps"), head("Capabilities", "capabilities"), head("Bindings", "bindings"), head("Events", "announces")));
+                for r in rows.iter().filter(|r| r.str_at(&["subdomain"]).unwrap_or("") == sd) {
+                    for f in ["steps", "capabilities"] {
+                        for i in r.get(f).map(|l| l.strs()).unwrap_or_default() {
+                            *seen.entry(i.to_string()).or_default() += 1;
+                        }
+                    }
+                    let across = r.get("reads_across").map(|l| l.strs()).unwrap_or_default();
+                    let reads = r.get("reads").map(|l| l.strs()).unwrap_or_default();
+                    let reads_cell = if reads.is_empty() { "<span class=muted>—</span>".to_string() } else {
+                        reads.iter().map(|i| if across.contains(i) { format!("{} <span class=muted>across subdomains</span>", short(i)) } else { short(i) }).collect::<Vec<_>>().join("<br>")
+                    };
+                    body.push_str(&format!(
+                        "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                        short(r.str_at(&["workflow"]).unwrap_or("")),
+                        cell(r.get("ingress")), cell(r.get("egress")), cell(r.get("steps")), cell(r.get("capabilities")),
+                        cell(r.get("bindings")), cell(r.get("announces")), reads_cell
+                    ));
+                }
+                body.push_str("</table>");
+            }
+            let shared: Vec<String> = seen.iter().filter(|(_, n)| **n > 1).map(|(i, n)| format!("{} ({n} operations)", short(i))).collect();
+            if !shared.is_empty() {
+                body.push_str(&format!("<p>Shared by several operations: {}</p>", shared.join(", ")));
+            }
+            let unreached: Vec<String> = a.get("unreached").map(|l| l.strs().into_iter().map(|i| short(i)).collect()).unwrap_or_default();
+            if !unreached.is_empty() {
+                body.push_str(&format!("<p>Reached by no workflow: {}</p>", unreached.join(", ")));
+            }
+        }
+        Ok(("Atoms".into(), body))
+    }
+
     fn overview(&mut self) -> Result<(String, String), String> {
         let me = self.ask(&["snapshot", "constituents", "claimed_profile"], &[])?;
         let vocab = self.vocabulary()?;
@@ -218,14 +348,14 @@ impl Page<'_> {
         let entries = vocab.get("vocabulary").map(|v| v.list().to_vec()).unwrap_or_default();
         let mut lanes: Vec<String> = Vec::new();
         for e in &entries {
-            let lane = e.str_at(&["lane"]).unwrap_or("").to_string();
+            let lane = group(e).unwrap_or("").to_string();
             if !lanes.contains(&lane) {
                 lanes.push(lane);
             }
         }
         for lane in lanes {
             body.push_str(&format!("<h2>{}</h2><table><tr><th>Code</th><th>Kind</th><th>Category</th><th>Artifacts</th></tr>", esc(&lane.replace('_', " "))));
-            for e in entries.iter().filter(|e| e.str_at(&["lane"]) == Some(lane.as_str())) {
+            for e in entries.iter().filter(|e| group(e) == Some(lane.as_str())) {
                 let kind = e.str_at(&["kind"]).unwrap_or("");
                 let n = self.identities(kind)?.len();
                 body.push_str(&format!(
@@ -244,7 +374,7 @@ impl Page<'_> {
         let categories = vocab.get("categories").map(|v| v.list().to_vec()).unwrap_or_default();
         let mut lanes: Vec<String> = Vec::new();
         for e in &entries {
-            let lane = e.str_at(&["lane"]).unwrap_or("").to_string();
+            let lane = group(e).unwrap_or("").to_string();
             if !lanes.contains(&lane) {
                 lanes.push(lane);
             }
@@ -253,7 +383,7 @@ impl Page<'_> {
         let (label_w, col_w, box_h, gap, head_h) = (120, 240, 26, 6, 34);
         let mut rows_h = Vec::new();
         for c in &cats {
-            let most = lanes.iter().map(|l| entries.iter().filter(|e| e.str_at(&["lane"]) == Some(l) && e.str_at(&["category"]) == Some(c)).count()).max().unwrap_or(0);
+            let most = lanes.iter().map(|l| entries.iter().filter(|e| group(e) == Some(l) && e.str_at(&["category"]) == Some(c)).count()).max().unwrap_or(0);
             rows_h.push(most.max(1) * (box_h + gap) + 14);
         }
         let width = label_w + lanes.len() * col_w + 10;
@@ -271,7 +401,7 @@ impl Page<'_> {
             svg.push_str(&format!("<line x1=\"0\" y1=\"{y}\" x2=\"{width}\" y2=\"{y}\" stroke=\"currentColor\" stroke-opacity=\".15\"/>"));
             for (li, lane) in lanes.iter().enumerate() {
                 let mut by = y + 6;
-                for e in entries.iter().filter(|e| e.str_at(&["lane"]) == Some(lane.as_str()) && e.str_at(&["category"]) == Some(c.as_str())) {
+                for e in entries.iter().filter(|e| group(e) == Some(lane.as_str()) && e.str_at(&["category"]) == Some(c.as_str())) {
                     let kind = e.str_at(&["kind"]).unwrap_or("");
                     let n = self.identities(kind)?.len();
                     let x = label_w + li * col_w + 6;
@@ -309,8 +439,8 @@ impl Page<'_> {
         let contract = vocab.get("registry").map(|r| r.list().to_vec()).unwrap_or_default().into_iter()
             .find(|e| e.str_at(&["kind"]) == Some(kind)).and_then(|e| e.str_at(&["contract"]).map(String::from));
         let mut body = format!(
-            "<p>Code <code>{}</code> · lane {} · category {} · governance assertion {}</p>",
-            esc(entry.str_at(&["code"]).unwrap_or("")), esc(entry.str_at(&["lane"]).unwrap_or("")),
+            "<p>Code <code>{}</code> · lane or part {} · category {} · governance assertion {}</p>",
+            esc(entry.str_at(&["code"]).unwrap_or("")), esc(group(&entry).unwrap_or("")),
             esc(entry.str_at(&["category"]).unwrap_or("")), esc(entry.str_at(&["governance_assertion"]).unwrap_or(""))
         );
         if let Some(c) = contract {

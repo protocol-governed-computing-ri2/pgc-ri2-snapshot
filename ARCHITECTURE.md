@@ -50,10 +50,12 @@ Everything RI-2 names by digest rests on one rule: **the same meaning always giv
 |---|---|
 | **Canonical form** | Canonical JSON (RFC 8785). The format refuses a value with no canonical form |
 | **Digest** | SHA-256 over the canonical bytes |
-| **Leaf** | One artifact, or one projection, in its canonical form |
-| **Root** | `root.json`, which lists every leaf with its digest and describes the snapshot |
+| **Leaf** | One artifact or projection in its canonical form, or one component's bytes |
+| **Part** | A member's policy, behavior or binding: its leaves, and the digest of their list (D41) |
+| **Root** | `root.json`, which lists each member's parts and each projection, and describes the snapshot. Only a snapshot whose every member holds all three parts runs |
 | **Identity** | The digest of the root's bytes. It covers every leaf and the self-description |
-| **Layout** | A folder named by the identity: `root.json`, `artifacts/<namespace>/<KIND>/<NAME>.json`, `projections/` |
+| **Name** | A name for people, such as `address_book.0@local_unsigned.0:binding`. The store's `names.json` binds each name to one identity (D42) |
+| **Layout** | A system's folder, `<platform>.<n>/genesis/` or `<platform>.<n>/<domain>/`, stores each version of each artifact and component once, in `artifacts/<namespace>/<KIND>/<NAME>/<m>.json` and `components/<namespace>/<NAME>/<m>.wasm`, under the release `<m>` that first sealed it (D43). Each seal is a folder `releases/<m>/<part>/`, holding `root.json` and `projections/`. A leaf the release does not store sits under a release down the seal's baseline chain |
 
 `SPECIFICATION.md` fixes each one byte for byte. A checker written in any language can reproduce a
 snapshot's identity from that document alone.
@@ -63,7 +65,7 @@ snapshot's identity from that document alone.
 Before anything reads a snapshot, acceptance checks it from its bytes, and refuses it whole at the
 first failure:
 
-1. **Identity:** the digest of `root.json` equals the folder's name.
+1. **Identity:** the folder follows the root's name, and the names index binds that name to the digest of `root.json`.
 2. **Integrity:** every leaf exists where its name says, and its digest equals the listed one.
 3. **Totality:** the folder holds the root and the listed leaves, and nothing else.
 4. **Claimed profile:** the profile the root claims is a leaf of kind `platform_profile`.
@@ -96,8 +98,10 @@ out, each snapshot with acceptance checks 1 to 5, the chain from the head, and t
 artifacts, and each predecessor release beside it, down the chain (`src/release.rs`). An evidence member is digested on its determinative part, so a rebuild
 gives the same identity. `--trace <identity>` then reads the artifact's provenance in the head, and
 finds each question in the packaged ledger and the entry that confirmed each answer in the packaged
-decision log, each by the identity its header declares. The design is
-`pgc-ri2-transformation/doc/RELEASE_PACKAGE.md`.
+decision log, each by the identity its header declares. `--view <identity>...` prints the reading
+view of each artifact, written from its leaf alone; `--view <name>` does the same on a sealed snapshot,
+as a read that leaves a record. The package holds no views (D63). The design is
+`pgc-ri2-transformation/reference/RELEASE_PACKAGE.md`.
 
 ## 6. One condition language, two readers
 
@@ -120,6 +124,7 @@ Each evaluation runs within a step budget, and any error is a fault. An error ne
 
 - **holds a snapshot.** Snapshots live in the workspace's `snapshots/`, outside every repository.
 - **answers an undeclared question.**
+- **answers a reader the claimed profile gives no standing**, wherever the reader connects from.
 - **opens a snapshot that fails acceptance.**
 - **lets a rule pass on error.**
 - **writes a snapshot.** Only construction seals.
@@ -128,10 +133,12 @@ Each evaluation runs within a step budget, and any error is a fault. An error ne
 
 ```sh
 W=~/protocol-governed-computing-ri2
-S=$(dirname $(grep -l '"proposal":"GENESIS_LOCAL_UNSIGNED"' $W/snapshots/*/root.json))
+S=$(dirname $(grep -l '"proposal":"GENESIS_LOCAL_UNSIGNED","proposed_by":"platform_architect","seals":\["platform.binding"\]' $W/snapshots/*/root.json))
 I=$W/pgc-ri2-snapshot/target/release/inspect
-$I $S --reads
-$I $S platform::PBRO_EVERYTHING x=1
+A="--evidence $W/evidence --token $W/data/platform/operator.token"
+$I $S $A --reads
+$I $S $A platform::PBRO_EVERYTHING x=1
+$I $S --evidence $W/evidence --reads
 ```
 
 ```
@@ -143,12 +150,15 @@ platform::PBRO_ARTIFACT_BY_IDENTITY
   answer: declaration, kind
 …
 refused: the snapshot declares no read platform::PBRO_EVERYTHING
+refused: the reader unidentified has no standing: platform::PPNP_LOCAL_UNSIGNED gives standing to operator (no --token was given)
 ```
 
 ### What just happened
 
-The first command listed what the snapshot lets anyone ask. The second asked something it does not
-declare, and the inspector refused rather than looking. Run `$I $S --evidence $W/evidence --serve`
+The first command listed what the snapshot lets its reader ask. The second asked something it does not
+declare, and the inspector refused rather than looking. The third asked without the operator token,
+and the inspector refused the reader, though it runs on the same machine. Each of the three left a
+read record in the evidence folder. Run `$I $S $A --serve`
 and open `http://127.0.0.1:7878/` to browse the same answers.
 
 ## 9. Layout
@@ -193,5 +203,5 @@ must fail at the check it targets.
 ## 12. Where the architecture is explained
 
 - `SPECIFICATION.md`: the bytes, for anyone writing a second checker.
-- `pgc-ri2-transformation/doc/CONDITION_LANGUAGE.md`: the condition language.
-- `pgc-ri2-transformation/doc/DESIGN.md`: the snapshot in the spine.
+- `pgc-ri2-transformation/reference/CONDITION_LANGUAGE.md`: the condition language.
+- `pgc-ri2-transformation/reference/DESIGN.md`: the snapshot in the spine.

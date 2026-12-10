@@ -9,6 +9,11 @@
 //!
 //! The code knows how to produce each answer field, such as `identities` or `governed_by`. It holds
 //! no list of questions: the snapshot's declarations are the questions.
+//!
+//! Every read passes [`access`] first: the claimed profile decides who may read, and each read leaves
+//! a record.
+
+pub mod access;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -170,6 +175,72 @@ impl Snapshot {
             .unwrap_or_default()
     }
 
+    /// Every operation of one system, found by reference from its workflow, one row each: the
+    /// ingress and egress the workflow names, the contracts its steps go
+    /// through in order, the capabilities that realize them, the bindings of those capabilities, the
+    /// events it announces. An empty list is an absence the ledger decided. Beside the rows: each
+    /// artifact of these kinds in the system that no workflow reaches, and for each column the ledger
+    /// questions its artifacts answer, which are the questions that decide a column's absences.
+    fn operations(&self, system: &str) -> (Vec<Value>, Vec<Value>, Value) {
+        let own = |id: &String| id.split_once("::").is_some_and(|(ns, _)| ns == system);
+        let decl = |id: &str| self.artifacts.get(id).and_then(|a| a.get("declaration"));
+        let field = |id: &str, f: &str| decl(id).and_then(|d| d.str_at(&[f])).map(String::from);
+        let naming = |kinds: &[&str], f: &str, targets: &[String]| -> Vec<String> {
+            kinds.iter().flat_map(|k| self.of_kind(k)).filter(|i| field(i, f).is_some_and(|t| targets.contains(&t))).collect()
+        };
+        let mut rows = Vec::new();
+        let mut reached: BTreeSet<String> = BTreeSet::new();
+        for wf in self.of_kind("workflow").into_iter().filter(own) {
+            let steps: Vec<String> = decl(&wf).and_then(|d| d.get("steps")).map(Value::list).unwrap_or(&[]).iter()
+                .filter_map(|st| st.str_at(&["contract"]).map(String::from)).collect();
+            let capabilities = naming(&["domain_capability_side_effect", "domain_capability_transform"], "realizes", &steps);
+            let bindings = naming(&["domain_execution_runtime_binding"], "capability", &capabilities);
+            let ingress: Vec<String> = field(&wf, "ingress").into_iter().collect();
+            let egress: Vec<String> = field(&wf, "egress").into_iter().collect();
+            let announces: Vec<String> = decl(&wf).and_then(|d| d.get("announces")).map(|l| l.strs().into_iter().map(String::from).collect()).unwrap_or_default();
+            // the atom's subdomain, and each record type it reads; a read of another subdomain's type is a
+            // dependency across subdomains (paper 03, section 5)
+            let subdomain = field(&wf, "subdomain").unwrap_or_default();
+            let reads: Vec<String> = decl(&wf).and_then(|d| d.at(&["intent", "reads"])).map(|l| l.strs().into_iter().map(String::from).collect()).unwrap_or_default();
+            let across: Vec<String> = reads.iter().filter(|r| field(r, "subdomain").unwrap_or_default() != subdomain).cloned().collect();
+            for x in [vec![wf.clone()], ingress.clone(), egress.clone(), steps.clone(), capabilities.clone(), bindings.clone(), announces.clone()].concat() {
+                reached.insert(x);
+            }
+            let list = |v: Vec<String>| Value::List(v.into_iter().map(|x| s(&x)).collect());
+            rows.push(map(vec![
+                ("workflow", s(&wf)),
+                ("ingress", list(ingress)),
+                ("egress", list(egress)),
+                ("steps", list(steps)),
+                ("capabilities", list(capabilities)),
+                ("bindings", list(bindings)),
+                ("announces", list(announces)),
+                ("subdomain", s(&subdomain)),
+                ("reads", list(reads)),
+                ("reads_across", list(across)),
+            ]));
+        }
+        let kinds = ["transport_ingress", "transport_egress", "capability_contract", "domain_capability_side_effect",
+                     "domain_capability_transform", "domain_execution_runtime_binding", "domain_event"];
+        let unreached = kinds.iter().flat_map(|k| self.of_kind(k)).filter(|i| own(i) && !reached.contains(i)).map(|i| s(&i)).collect();
+        let columns: [(&str, &[&str]); 7] = [
+            ("workflow", &["workflow"]), ("ingress", &["transport_ingress"]), ("egress", &["transport_egress"]),
+            ("steps", &["capability_contract"]), ("capabilities", &["domain_capability_side_effect", "domain_capability_transform"]),
+            ("bindings", &["domain_execution_runtime_binding"]), ("announces", &["domain_event"]),
+        ];
+        let mut decided = Map::default();
+        for (column, kinds) in columns {
+            let mut questions: BTreeSet<String> = BTreeSet::new();
+            for i in kinds.iter().flat_map(|k| self.of_kind(k)).filter(own) {
+                for q in decl(&i).and_then(|d| d.at(&["provenance", "answers"])).map(Value::list).unwrap_or(&[]).iter().filter_map(|a| a.str_at(&["question"])) {
+                    questions.insert(q.to_string());
+                }
+            }
+            decided.insert(column.to_string(), Value::List(questions.into_iter().map(|q| s(&q)).collect()));
+        }
+        (rows, unreached, Value::Map(decided))
+    }
+
     /// Answer one declared read.
     pub fn answer(&self, read: &str, inputs: &Inputs) -> Result<Value, String> {
         let d = self.reads().into_iter().find(|(id, _)| *id == read).map(|(_, d)| d)
@@ -245,15 +316,15 @@ impl Snapshot {
                     let id = input("identity")?;
                     known(id)?;
                     let mut writers = Vec::new();
-                    for intent in self.of_kind("intent") {
-                        let decl = self.artifacts[&intent].get("declaration");
+                    for workflow in self.of_kind("workflow") {
+                        let decl = self.artifacts[&workflow].at(&["declaration", "intent"]);
                         let operation = decl.and_then(|d| d.get("operation")).cloned().unwrap_or(s(""));
                         for a in decl.and_then(|d| d.get("affects")).map(Value::list).unwrap_or(&[]) {
                             if a.str_at(&["target"]) != Some(id) {
                                 continue;
                             }
                             let mut entry = Map::default();
-                            entry.insert("intent".into(), s(&intent));
+                            entry.insert("workflow".into(), s(&workflow));
                             entry.insert("operation".into(), operation.clone());
                             for (k, v) in a.as_map().map(|m| m.0.clone()).unwrap_or_default() {
                                 if k != "target" {
@@ -272,20 +343,30 @@ impl Snapshot {
                     if known(id)?.str_at(&["kind"]) != Some("object_type") {
                         return Err(format!("{id} is no object type, so it has no lifecycle"));
                     }
-                    let intents = self.of_kind("intent");
-                    let takes = |by: &str| intents.iter().find(|i| {
-                        let d = self.artifacts[i.as_str()].get("declaration");
+                    let workflows = self.of_kind("workflow");
+                    let takes = |by: &str| workflows.iter().find(|w| {
+                        let d = self.artifacts[w.as_str()].at(&["declaration", "intent"]);
                         d.and_then(|d| d.str_at(&["operation"])) == Some(by)
                             && d.and_then(|d| d.get("affects")).map(Value::list).unwrap_or(&[]).iter().any(|a| a.str_at(&["target"]) == Some(id))
                     }).cloned();
                     let lifecycle = self.artifacts[id].at(&["declaration", "lifecycle", "transitions"]).map(Value::list).unwrap_or(&[]);
                     Value::List(lifecycle.iter().map(|t| {
                         let mut entry = t.as_map().cloned().unwrap_or_default();
-                        if let Some(i) = t.str_at(&["by"]).and_then(takes) {
-                            entry.insert("intent".into(), s(&i));
+                        if let Some(w) = t.str_at(&["by"]).and_then(takes) {
+                            entry.insert("workflow".into(), s(&w));
                         }
                         Value::Map(entry)
                     }).collect())
+                }
+                "operations" | "unreached" | "decided_by" => {
+                    need("kind_index")?;
+                    need("canonical_form")?;
+                    let (operations, unreached, decided_by) = self.operations(input("system")?);
+                    match field.as_str() {
+                        "operations" => Value::List(operations),
+                        "unreached" => Value::List(unreached),
+                        _ => decided_by,
+                    }
                 }
                 "snapshot" => s(&self.identity),
                 "claimed_profile" => s(&self.claimed),
@@ -353,6 +434,10 @@ impl Snapshot {
             }
             let record = from_canonical(&bytes).map_err(|r| format!("evidence: {}: {}", path.display(), r.0))?;
             let Some(det) = record.get("determinative") else { continue };
+            // A read record is about a read, never about the artifact the read named (access.rs).
+            if det.str_at(&["record_type"]) == Some("read") {
+                continue;
+            }
             if mentions(det, id) {
                 let field = |k: &str| det.get(k).cloned().unwrap_or(s(""));
                 found.push(map(vec![
@@ -409,4 +494,77 @@ fn indent(v: &Value, depth: usize, out: &mut String) {
         }
         other => out.push_str(&canonical_text(other)),
     }
+}
+
+/// A reading view of one artifact leaf, written from its machine block alone, so it cannot drift
+/// from it: the identity, the envelope as a table, and each declaration field in the leaf's order.
+/// A list of mappings becomes a table. The inspector renders it on demand; no snapshot or release
+/// holds it. `tools/lanes/draw_reading_views.py` writes the same view from the same block.
+pub fn view(leaf: &Value) -> String {
+    let env = leaf.get("envelope");
+    let gov = env.and_then(|e| e.get("governance"));
+    let at = |v: Option<&Value>, k: &str| v.and_then(|x| x.get(k)).map(inline).unwrap_or_else(|| "None".into());
+    let mut lines = vec![
+        format!("# {}", at(env, "identity")),
+        String::new(),
+        "| | |".into(),
+        "|---|---|".into(),
+        format!("| Kind | `{}` |", at(env, "kind")),
+    ];
+    for (label, key) in [("Authority", "authority"), ("Governed by", "governed_by"), ("Proposed by", "proposed_by"), ("Accepted by", "accepted_by")] {
+        if let Some(v) = gov.and_then(|g| g.get(key)) {
+            lines.push(format!("| {label} | {} |", cell(v)));
+        }
+    }
+    lines.extend(["".into(), "## Declaration".into(), "".into()]);
+    if let Some(Value::Map(d)) = leaf.get("declaration") {
+        for (k, v) in &d.0 {
+            lines.extend(section(k, v));
+        }
+    }
+    lines.join("\n").trim_end().to_string() + "\n"
+}
+
+/// One value on one line.
+fn inline(v: &Value) -> String {
+    match v {
+        Value::Map(m) => format!("{{{}}}", m.0.iter().map(|(k, x)| format!("{k}: {}", inline(x))).collect::<Vec<_>>().join(", ")),
+        Value::List(l) => format!("[{}]", l.iter().map(inline).collect::<Vec<_>>().join(", ")),
+        Value::Bool(b) => b.to_string(),
+        Value::Int(n) => n.to_string(),
+        Value::Str(s) => s.clone(),
+    }
+}
+
+fn cell(v: &Value) -> String {
+    inline(v).replace('|', "\\|")
+}
+
+/// One declaration field as Markdown.
+fn section(name: &str, v: &Value) -> Vec<String> {
+    let mut out = vec![format!("### {name}"), String::new()];
+    match v {
+        Value::List(l) if !l.is_empty() && l.iter().all(|x| matches!(x, Value::Map(_))) => {
+            let mut cols: Vec<&str> = vec![];
+            for x in l {
+                for k in x.map().keys() {
+                    if !cols.contains(&k) {
+                        cols.push(k);
+                    }
+                }
+            }
+            out.push(format!("| {} |", cols.join(" | ")));
+            out.push(format!("|{}", "---|".repeat(cols.len())));
+            for x in l {
+                out.push(format!("| {} |", cols.iter().map(|c| x.get(c).map(cell).unwrap_or_default()).collect::<Vec<_>>().join(" | ")));
+            }
+        }
+        Value::Map(m) if m.0.is_empty() => out.push("none".into()),
+        Value::Map(m) => out.extend(m.0.iter().map(|(k, x)| format!("- **{k}**: {}", inline(x)))),
+        Value::List(l) if l.is_empty() => out.push("none".into()),
+        Value::List(l) => out.push(l.iter().map(|x| format!("`{}`", inline(x))).collect::<Vec<_>>().join(", ")),
+        other => out.push(format!("`{}`", inline(other))),
+    }
+    out.push(String::new());
+    out
 }
