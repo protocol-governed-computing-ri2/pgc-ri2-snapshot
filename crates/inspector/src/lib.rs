@@ -198,6 +198,11 @@ impl Snapshot {
             let ingress: Vec<String> = field(&wf, "ingress").into_iter().collect();
             let egress: Vec<String> = field(&wf, "egress").into_iter().collect();
             let announces: Vec<String> = decl(&wf).and_then(|d| d.get("announces")).map(|l| l.strs().into_iter().map(String::from).collect()).unwrap_or_default();
+            // the atom's subdomain, and each record type it reads; a read of another subdomain's type is a
+            // dependency across subdomains (paper 03, section 5)
+            let subdomain = field(&wf, "subdomain").unwrap_or_default();
+            let reads: Vec<String> = decl(&wf).and_then(|d| d.at(&["intent", "reads"])).map(|l| l.strs().into_iter().map(String::from).collect()).unwrap_or_default();
+            let across: Vec<String> = reads.iter().filter(|r| field(r, "subdomain").unwrap_or_default() != subdomain).cloned().collect();
             for x in [vec![wf.clone()], ingress.clone(), egress.clone(), steps.clone(), capabilities.clone(), bindings.clone(), announces.clone()].concat() {
                 reached.insert(x);
             }
@@ -210,6 +215,9 @@ impl Snapshot {
                 ("capabilities", list(capabilities)),
                 ("bindings", list(bindings)),
                 ("announces", list(announces)),
+                ("subdomain", s(&subdomain)),
+                ("reads", list(reads)),
+                ("reads_across", list(across)),
             ]));
         }
         let kinds = ["transport_ingress", "transport_egress", "capability_contract", "domain_capability_side_effect",

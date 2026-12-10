@@ -53,7 +53,7 @@ $I --release <release package> --trace web_mail::DBCS_SEND_MESSAGE
 | `--reads` | Lists the reads the snapshot declares |
 | `<read> <input>=<value>` | Answers one declared read, in canonical form |
 | `--show <identity>` | Prints one leaf, indented for people |
-| `--serve` | Serves the same answers as a web page on `127.0.0.1:7878`. Add `--port <n>` to choose another. Its **Operations** page shows each operation of a domain on one row, from `platform::PBRO_OPERATIONS` (D44) |
+| `--serve` | Serves the same answers as a web page on `127.0.0.1:7878`. Add `--port <n>` to choose another. Its **Atoms** page shows each atom of a domain on one row, grouped under the subdomain that owns it, with the record types it reads and which of them cross a subdomain, from `platform::PBRO_OPERATIONS` (D44, D66) |
 | `--new-token <file>` | Writes a new operator token that only its owner can read. Refuses a file that exists |
 | `--release <package>` | Verifies a release package: its identity, every member's digest, that it holds nothing unlisted, each snapshot and the chain, `changed`, and each runtime attestation. A public copy may withhold the decision logs its `withheld.json` names. It writes nothing |
 | `--release <package> --trace <identity>` | Verifies the package, then follows one artifact of its head to the ledger questions behind it, each with the decision entry that confirmed the answer |

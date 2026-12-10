@@ -209,7 +209,7 @@ fn linked(text: &str) -> String {
 fn layout(title: &str, body: &str) -> String {
     format!(
         "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">\
-<title>{t} · inspect</title><style>{css}</style></head><body><header><a href=\"/\">Snapshot</a> · <a href=\"/kinds\">Kinds map</a> · <a href=\"/operations\">Operations</a></header>\
+<title>{t} · inspect</title><style>{css}</style></head><body><header><a href=\"/\">Snapshot</a> · <a href=\"/kinds\">Kinds map</a> · <a href=\"/operations\">Atoms</a></header>\
 <main><h1>{t}</h1>{body}</main></body></html>",
         t = esc(title),
         css = CSS
@@ -280,7 +280,7 @@ impl Page<'_> {
             let ids = v.map(|l| l.strs()).unwrap_or_default();
             if ids.is_empty() { "<span class=muted>—</span>".to_string() } else { ids.iter().map(|i| short(i)).collect::<Vec<_>>().join("<br>") }
         };
-        let mut body = String::from("<p class=muted>Each row is one operation, found from its workflow by reference: the ingress and egress it names, the contracts its steps go through, the capabilities that realize them, their bindings and the events it announces. A dash is an absence the ledger decided; under each heading are the ledger questions that decide that column. Law N1 makes each name mirror the reference behind it.</p>");
+        let mut body = String::from("<p class=muted>Each row is one atom, grouped under the subdomain that owns it, and found from its workflow by reference: the ingress and egress it names, the contracts its steps go through, the capabilities that realize them, their bindings and the events it announces. A dash is an absence the ledger decided; under each heading are the ledger questions that decide that column. Law N1 makes each name mirror the reference behind it.</p>");
         if systems.is_empty() {
             body.push_str("<p>This snapshot holds no workflow.</p>");
         }
@@ -289,24 +289,41 @@ impl Page<'_> {
             let rows = a.get("operations").map(|l| l.list().to_vec()).unwrap_or_default();
             let head = |label: &str, column: &str| format!("<th>{label}<br><span class=muted>{}</span></th>",
                 esc(&a.at(&["decided_by", column]).map(|l| l.strs().join(", ")).unwrap_or_default()));
-            body.push_str(&format!("<h2>{}</h2><table><tr>{}{}{}{}{}{}{}</tr>", esc(&sys),
-                head("Workflow", "workflow"), head("Ingress", "ingress"), head("Egress", "egress"),
-                head("Steps", "steps"), head("Capabilities", "capabilities"), head("Bindings", "bindings"), head("Events", "announces")));
-            let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+            body.push_str(&format!("<h2>{}</h2>", esc(&sys)));
+            // one table per subdomain, in the order the atoms first name them (paper 03)
+            let mut subdomains: Vec<String> = Vec::new();
             for r in &rows {
-                for f in ["steps", "capabilities"] {
-                    for i in r.get(f).map(|l| l.strs()).unwrap_or_default() {
-                        *seen.entry(i.to_string()).or_default() += 1;
-                    }
+                let sd = r.str_at(&["subdomain"]).unwrap_or("").to_string();
+                if !subdomains.contains(&sd) {
+                    subdomains.push(sd);
                 }
-                body.push_str(&format!(
-                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-                    short(r.str_at(&["workflow"]).unwrap_or("")),
-                    cell(r.get("ingress")), cell(r.get("egress")), cell(r.get("steps")), cell(r.get("capabilities")),
-                    cell(r.get("bindings")), cell(r.get("announces"))
-                ));
             }
-            body.push_str("</table>");
+            let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+            for sd in &subdomains {
+                let title = if sd.is_empty() { "<span class=muted>no subdomain</span>".to_string() } else { format!("Subdomain {}", short(sd)) };
+                body.push_str(&format!("<h3>{title}</h3><table><tr>{}{}{}{}{}{}{}<th>Reads</th></tr>",
+                    head("Workflow", "workflow"), head("Ingress", "ingress"), head("Egress", "egress"),
+                    head("Steps", "steps"), head("Capabilities", "capabilities"), head("Bindings", "bindings"), head("Events", "announces")));
+                for r in rows.iter().filter(|r| r.str_at(&["subdomain"]).unwrap_or("") == sd) {
+                    for f in ["steps", "capabilities"] {
+                        for i in r.get(f).map(|l| l.strs()).unwrap_or_default() {
+                            *seen.entry(i.to_string()).or_default() += 1;
+                        }
+                    }
+                    let across = r.get("reads_across").map(|l| l.strs()).unwrap_or_default();
+                    let reads = r.get("reads").map(|l| l.strs()).unwrap_or_default();
+                    let reads_cell = if reads.is_empty() { "<span class=muted>—</span>".to_string() } else {
+                        reads.iter().map(|i| if across.contains(i) { format!("{} <span class=muted>across subdomains</span>", short(i)) } else { short(i) }).collect::<Vec<_>>().join("<br>")
+                    };
+                    body.push_str(&format!(
+                        "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                        short(r.str_at(&["workflow"]).unwrap_or("")),
+                        cell(r.get("ingress")), cell(r.get("egress")), cell(r.get("steps")), cell(r.get("capabilities")),
+                        cell(r.get("bindings")), cell(r.get("announces")), reads_cell
+                    ));
+                }
+                body.push_str("</table>");
+            }
             let shared: Vec<String> = seen.iter().filter(|(_, n)| **n > 1).map(|(i, n)| format!("{} ({n} operations)", short(i))).collect();
             if !shared.is_empty() {
                 body.push_str(&format!("<p>Shared by several operations: {}</p>", shared.join(", ")));
@@ -316,7 +333,7 @@ impl Page<'_> {
                 body.push_str(&format!("<p>Reached by no workflow: {}</p>", unreached.join(", ")));
             }
         }
-        Ok(("Operations".into(), body))
+        Ok(("Atoms".into(), body))
     }
 
     fn overview(&mut self) -> Result<(String, String), String> {
