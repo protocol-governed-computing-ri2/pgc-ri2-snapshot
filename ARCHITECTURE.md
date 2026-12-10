@@ -98,7 +98,9 @@ out, each snapshot with acceptance checks 1 to 5, the chain from the head, and t
 artifacts, and each predecessor release beside it, down the chain (`src/release.rs`). An evidence member is digested on its determinative part, so a rebuild
 gives the same identity. `--trace <identity>` then reads the artifact's provenance in the head, and
 finds each question in the packaged ledger and the entry that confirmed each answer in the packaged
-decision log, each by the identity its header declares. The design is
+decision log, each by the identity its header declares. `--view <identity>...` prints the reading
+view of each artifact, written from its leaf alone; `--view <name>` does the same on a sealed snapshot,
+as a read that leaves a record. The package holds no views (D63). The design is
 `pgc-ri2-transformation/reference/RELEASE_PACKAGE.md`.
 
 ## 6. One condition language, two readers

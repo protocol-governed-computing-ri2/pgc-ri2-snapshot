@@ -2,8 +2,9 @@
 //!
 //! `inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] <read> [<input>=<value> ...]`
 //! prints the answer in canonical form, or the refusal. `--reads` lists the declared reads. `--show
-//! <name>` prints one leaf indented for people. `--serve [--port <n>]` serves the answers as a web
-//! page on 127.0.0.1. Every form opens the snapshot only after acceptance checks 1 to 5 pass.
+//! <name>` prints one leaf indented for people, and `--view <name>` prints its reading view.
+//! `--serve [--port <n>]` serves the answers as a web page on 127.0.0.1. Every form opens the
+//! snapshot only after acceptance checks 1 to 5 pass.
 //!
 //! **Every read is determined, and leaves a record in the evidence folder** (`access.rs`). The
 //! snapshot's platform actors say how the inspector identifies a reader. `--token` names the token
@@ -12,7 +13,8 @@
 //! which actors may read. `inspect --new-token <file>` writes a new token.
 //!
 //! `inspect --release <package>` verifies a release package and writes nothing (`release.rs`).
-//! `--trace <identity>` then follows one artifact of its head back to the ledger questions behind it.
+//! `--trace <identity>` then follows one artifact of its head back to the ledger questions behind it,
+//! and `--view <identity>...` prints the reading view of each artifact named, in order.
 //! A stranger checks a release without access to the platform (AI-16), so these need no token.
 
 mod release;
@@ -22,14 +24,15 @@ use std::path::Path;
 
 use pgc_ri2_snapshot_format::{accept, from_canonical};
 use pgc_ri2_snapshot_inspector::access::{self, UNIDENTIFIED};
-use pgc_ri2_snapshot_inspector::{canonical_text, pretty, Inputs, Snapshot};
+use pgc_ri2_snapshot_inspector::{canonical_text, pretty, view, Inputs, Snapshot};
 
 const USAGE: &str = "usage: inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] <read> [<input>=<value> ...]
        inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --reads
        inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --show <leaf-name>
+       inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --view <leaf-name>
        inspect <snapshot-dir> --evidence <dir> --token <file> --serve [--port <n>]
        inspect --new-token <file>
-       inspect --release <package> [--trace <identity>]";
+       inspect --release <package> [--trace <identity> | --view <identity>...]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -63,6 +66,18 @@ fn run(a: &[&str]) -> i32 {
         return match release::trace(Path::new(package), identity) {
             Ok(text) => {
                 println!("{text}");
+                0
+            }
+            Err(why) => refuse(&format!("release {package}: {why}")),
+        };
+    }
+    if let ["--release", package, "--view", identities @ ..] = a {
+        if identities.is_empty() {
+            return refuse("--view names at least one artifact");
+        }
+        return match release::view(Path::new(package), identities) {
+            Ok(text) => {
+                print!("{text}");
                 0
             }
             Err(why) => refuse(&format!("release {package}: {why}")),
@@ -124,6 +139,13 @@ fn run(a: &[&str]) -> i32 {
             }
             Err(why) => refuse_read(why),
         },
+        ["--view", name] => match snap.determined(&principal, evidence, &format!("leaf:{name}"), &Inputs::new(), |_| view_of(dir, name)) {
+            Ok(text) => {
+                print!("{text}");
+                0
+            }
+            Err(why) => refuse_read(why),
+        },
         ["--serve"] => web::serve(&snap, 7878, token, evidence),
         ["--serve", "--port", p] => match p.parse() {
             Ok(port) => web::serve(&snap, port, token, evidence),
@@ -181,4 +203,14 @@ fn show(dir: &Path, name: &str) -> Result<String, String> {
     }
     let value = from_canonical(&leaf.bytes).map_err(|r| r.0)?;
     Ok(format!("# {name}\n# {}  digest {}\n{}", leaf.path.display(), leaf.digest, pretty(&value)))
+}
+
+/// One artifact leaf, found by its name, as its reading view.
+fn view_of(dir: &Path, name: &str) -> Result<String, String> {
+    accept::check(dir)?;
+    let leaf = accept::leaf(dir, name)?;
+    if leaf.leaf_type == "component" {
+        return Err(format!("{name} is a component, and only an artifact has a reading view"));
+    }
+    Ok(view(&from_canonical(&leaf.bytes).map_err(|r| r.0)?))
 }

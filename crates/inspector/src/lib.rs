@@ -487,3 +487,76 @@ fn indent(v: &Value, depth: usize, out: &mut String) {
         other => out.push_str(&canonical_text(other)),
     }
 }
+
+/// A reading view of one artifact leaf, written from its machine block alone, so it cannot drift
+/// from it: the identity, the envelope as a table, and each declaration field in the leaf's order.
+/// A list of mappings becomes a table. The inspector renders it on demand; no snapshot or release
+/// holds it. `tools/lanes/draw_reading_views.py` writes the same view from the same block.
+pub fn view(leaf: &Value) -> String {
+    let env = leaf.get("envelope");
+    let gov = env.and_then(|e| e.get("governance"));
+    let at = |v: Option<&Value>, k: &str| v.and_then(|x| x.get(k)).map(inline).unwrap_or_else(|| "None".into());
+    let mut lines = vec![
+        format!("# {}", at(env, "identity")),
+        String::new(),
+        "| | |".into(),
+        "|---|---|".into(),
+        format!("| Kind | `{}` |", at(env, "kind")),
+    ];
+    for (label, key) in [("Authority", "authority"), ("Governed by", "governed_by"), ("Proposed by", "proposed_by"), ("Accepted by", "accepted_by")] {
+        if let Some(v) = gov.and_then(|g| g.get(key)) {
+            lines.push(format!("| {label} | {} |", cell(v)));
+        }
+    }
+    lines.extend(["".into(), "## Declaration".into(), "".into()]);
+    if let Some(Value::Map(d)) = leaf.get("declaration") {
+        for (k, v) in &d.0 {
+            lines.extend(section(k, v));
+        }
+    }
+    lines.join("\n").trim_end().to_string() + "\n"
+}
+
+/// One value on one line.
+fn inline(v: &Value) -> String {
+    match v {
+        Value::Map(m) => format!("{{{}}}", m.0.iter().map(|(k, x)| format!("{k}: {}", inline(x))).collect::<Vec<_>>().join(", ")),
+        Value::List(l) => format!("[{}]", l.iter().map(inline).collect::<Vec<_>>().join(", ")),
+        Value::Bool(b) => b.to_string(),
+        Value::Int(n) => n.to_string(),
+        Value::Str(s) => s.clone(),
+    }
+}
+
+fn cell(v: &Value) -> String {
+    inline(v).replace('|', "\\|")
+}
+
+/// One declaration field as Markdown.
+fn section(name: &str, v: &Value) -> Vec<String> {
+    let mut out = vec![format!("### {name}"), String::new()];
+    match v {
+        Value::List(l) if !l.is_empty() && l.iter().all(|x| matches!(x, Value::Map(_))) => {
+            let mut cols: Vec<&str> = vec![];
+            for x in l {
+                for k in x.map().keys() {
+                    if !cols.contains(&k) {
+                        cols.push(k);
+                    }
+                }
+            }
+            out.push(format!("| {} |", cols.join(" | ")));
+            out.push(format!("|{}", "---|".repeat(cols.len())));
+            for x in l {
+                out.push(format!("| {} |", cols.iter().map(|c| x.get(c).map(cell).unwrap_or_default()).collect::<Vec<_>>().join(" | ")));
+            }
+        }
+        Value::Map(m) if m.0.is_empty() => out.push("none".into()),
+        Value::Map(m) => out.extend(m.0.iter().map(|(k, x)| format!("- **{k}**: {}", inline(x)))),
+        Value::List(l) if l.is_empty() => out.push("none".into()),
+        Value::List(l) => out.push(l.iter().map(|x| format!("`{}`", inline(x))).collect::<Vec<_>>().join(", ")),
+        other => out.push(format!("`{}`", inline(other))),
+    }
+    out.push(String::new());
+    out
+}

@@ -20,7 +20,7 @@ snapshots/<identity> → accept checks 1–5 → inspect: declared reads · web 
 |---|---|
 | `crates/format`, crate `pgc-ri2-snapshot-format` | The canonical form, the digest, the layout and acceptance checks 1 to 5. [SPECIFICATION.md](SPECIFICATION.md) fixes each one byte for byte |
 | `crates/conditions`, crate `pgc-ri2-conditions` | The condition language, a subset of CEL. Construction and the runtime both evaluate rules with it |
-| `crates/inspector`, crate `pgc-ri2-snapshot-inspector` | The `inspect` binary. It answers the reads a sealed snapshot declares, on the command line and in a local web page |
+| `crates/inspector`, crate `pgc-ri2-snapshot-inspector` | The `inspect` binary. It answers the reads a sealed snapshot declares, on the command line and in a local web page, verifies a release package, and prints any artifact's reading view on demand |
 
 The inspector and the conditions crate depend on the format crate. The format crate depends on
 nothing in this workspace.

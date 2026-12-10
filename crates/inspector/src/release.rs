@@ -320,3 +320,19 @@ pub fn trace(dir: &Path, identity: &str) -> Result<String, String> {
     }
     Ok(out.join("\n"))
 }
+
+/// The reading view of each named artifact of the package's head, in order. The package must
+/// verify first, once.
+pub fn view(dir: &Path, identities: &[&str]) -> Result<String, String> {
+    verify(dir)?;
+    let dir = dir.canonicalize().map_err(|e| e.to_string())?;
+    let root = from_canonical(&read(&dir, "release.json")?).map_err(|r| r.0)?;
+    let head = str_of(&root, "head", "view")?;
+    let leaves = accept::artifacts(&names::locate(&dir.join("snapshots"), head)?)?;
+    let mut out = String::new();
+    for identity in identities {
+        let (_, leaf) = leaves.iter().find(|(n, _)| n == identity).ok_or(format!("view: the head holds no artifact {identity}"))?;
+        out.push_str(&pgc_ri2_snapshot_inspector::view(leaf));
+    }
+    Ok(out)
+}
