@@ -79,6 +79,7 @@ fn fits_holds(v: &Value, holds: &str, def: &Value) -> bool {
         "identity" => v.as_str().is_some_and(is_identity),
         "kind" | "word" => v.as_str().is_some_and(is_word),
         "digest" => v.as_str().is_some_and(is_digest),
+        "number" => matches!(v, Value::Int(_)),
         "list" => {
             let of = def.str_at(&["of"]).unwrap_or("");
             v.as_list().is_some_and(|l| l.iter().all(|x| fits_holds(x, of, def)))
@@ -310,6 +311,14 @@ impl Snapshot {
                     }
                     Value::List(self.records_about(id)?)
                 }
+                "steps" => {
+                    need("kind_index")?;
+                    need("canonical_form")?;
+                    if d.get("evidence") != Some(&Value::Bool(true)) && d.str_at(&["evidence"]) != Some("true") {
+                        return Err(format!("{read} does not declare that it reads evidence"));
+                    }
+                    Value::List(self.profile(input("system")?)?)
+                }
                 "writers" => {
                     need("kind_index")?;
                     need("canonical_form")?;
@@ -416,23 +425,88 @@ impl Snapshot {
         reached
     }
 
-    /// The records in the evidence folder whose determinative content names `id`. Each record file
-    /// must be named by its own digest, or the inspector refuses the folder.
-    fn records_about(&self, id: &str) -> Result<Vec<Value>, String> {
+    /// Every record in the evidence folder, in file-name order. Each must be named by its own
+    /// digest, or the inspector refuses the folder.
+    fn evidence_records(&self) -> Result<Vec<Value>, String> {
         let dir = self.evidence.as_ref().ok_or("this read answers from the evidence folder: give --evidence <dir>")?;
-        let mut found = Vec::new();
         let mut entries: Vec<PathBuf> = std::fs::read_dir(dir).map_err(|e| format!("evidence: {e}"))?
             .filter_map(|e| e.ok().map(|e| e.path()))
             .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| !n.starts_with('.')))
             .collect();
         entries.sort();
+        let mut out = Vec::new();
         for path in entries {
             let bytes = std::fs::read(&path).map_err(|e| format!("evidence: {e}"))?;
             let stem = path.file_stem().and_then(|n| n.to_str()).unwrap_or("");
             if stem != digest(&bytes) || path.extension().and_then(|e| e.to_str()) != Some("json") {
                 return Err(format!("evidence: {} is not named by its digest", path.display()));
             }
-            let record = from_canonical(&bytes).map_err(|r| format!("evidence: {}: {}", path.display(), r.0))?;
+            out.push(from_canonical(&bytes).map_err(|r| format!("evidence: {}: {}", path.display(), r.0))?);
+        }
+        Ok(out)
+    }
+
+    /// The fuel profile of `system` under this snapshot: one row per runtime binding, with the
+    /// workflow and step its component serves, the binding's budget, and the fuel each run of the
+    /// component used, as the execution records under this snapshot show it. Fuel counts the same
+    /// on every machine, so the same evidence gives the same rows.
+    fn profile(&self, system: &str) -> Result<Vec<Value>, String> {
+        let prefix = format!("{system}::");
+        let mut serves: BTreeMap<String, (String, String)> = BTreeMap::new();
+        for wf in self.of_kind("workflow").into_iter().filter(|w| w.starts_with(&prefix)) {
+            for step in self.artifacts[&wf].at(&["declaration", "steps"]).map(Value::list).unwrap_or(&[]) {
+                if let Some(c) = step.str_at(&["contract"]) {
+                    serves.insert(c.to_string(), (wf.clone(), c.to_string()));
+                }
+            }
+        }
+        let mut fuel: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+        let under = format!("@{}", self.identity);
+        for record in self.evidence_records()? {
+            let Some(det) = record.get("determinative") else { continue };
+            if det.str_at(&["record_type"]) != Some("execution") || !det.str_at(&["input_ref"]).is_some_and(|r| r.ends_with(&under)) {
+                continue;
+            }
+            for step in det.get("path").map(Value::list).unwrap_or(&[]) {
+                if let (Some(c), Some(Value::Int(f))) = (step.str_at(&["component"]), step.get("fuel")) {
+                    if c.starts_with(&prefix) {
+                        fuel.entry(c.to_string()).or_default().push(*f);
+                    }
+                }
+            }
+        }
+        let mut rows = Vec::new();
+        for binding in self.of_kind("domain_execution_runtime_binding").into_iter().filter(|b| b.starts_with(&prefix)) {
+            let d = self.artifacts[&binding].get("declaration").ok_or_else(|| format!("{binding} holds no declaration"))?;
+            let component = d.str_at(&["capability"]).ok_or_else(|| format!("{binding} binds no capability"))?;
+            let budget = match d.get("budget") { Some(Value::Int(b)) if *b > 0 => *b, _ => return Err(format!("{binding} gives no budget")) };
+            let realizes = self.artifacts.get(component).and_then(|c| c.str_at(&["declaration", "realizes"])).unwrap_or("");
+            let (workflow, step) = serves.get(realizes).cloned().ok_or_else(|| format!("{component} realizes {realizes}, which no workflow of {system} steps through"))?;
+            let mut runs = fuel.get(component).cloned().unwrap_or_default();
+            runs.sort_unstable();
+            let n = runs.len();
+            let at = |rank: usize| if n == 0 { 0 } else { runs[rank.min(n) - 1] };
+            let max = at(n);
+            rows.push(map(vec![
+                ("workflow", s(&workflow)),
+                ("step", s(&step)),
+                ("component", s(component)),
+                ("budget", Value::Int(budget)),
+                ("runs", Value::Int(n as i64)),
+                ("median", Value::Int(at(n.div_ceil(2)))),
+                ("p95", Value::Int(at((n * 95).div_ceil(100)))),
+                ("max", Value::Int(max)),
+                ("peak_percent", Value::Int(max * 100 / budget)),
+            ]));
+        }
+        Ok(rows)
+    }
+
+    /// The records in the evidence folder whose determinative content names `id`. Each record file
+    /// must be named by its own digest, or the inspector refuses the folder.
+    fn records_about(&self, id: &str) -> Result<Vec<Value>, String> {
+        let mut found = Vec::new();
+        for record in self.evidence_records()? {
             let Some(det) = record.get("determinative") else { continue };
             // A read record is about a read, never about the artifact the read named (access.rs).
             if det.str_at(&["record_type"]) == Some("read") {
