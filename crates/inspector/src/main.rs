@@ -13,7 +13,7 @@
 //! which actors may read. `inspect --new-token <file>` writes a new token.
 //!
 //! `inspect --release <package>` verifies a release package and writes nothing (`release.rs`).
-//! `--trace <identity>` then follows one artifact of its head back to the ledger questions behind it,
+//! `--trace <identity>...` then follows each artifact named back to the ledger questions behind it,
 //! and `--view <identity>...` prints the reading view of each artifact named, in order.
 //! A stranger checks a release without access to the platform (AI-16), so these need no token.
 
@@ -32,7 +32,7 @@ const USAGE: &str = "usage: inspect <snapshot-dir> --evidence <dir> [--token <fi
        inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --view <leaf-name>
        inspect <snapshot-dir> --evidence <dir> --token <file> --serve [--port <n>]
        inspect --new-token <file>
-       inspect --release <package> [--trace <identity> | --view <identity>...]";
+       inspect --release <package> [--trace <identity>... | --view <identity>...]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -62,8 +62,11 @@ fn run(a: &[&str]) -> i32 {
             Err(why) => refuse(&why),
         };
     }
-    if let ["--release", package, "--trace", identity] = a {
-        return match release::trace(Path::new(package), identity) {
+    if let ["--release", package, "--trace", identities @ ..] = a {
+        if identities.is_empty() {
+            return refuse("--trace names at least one artifact");
+        }
+        return match release::trace(Path::new(package), identities) {
             Ok(text) => {
                 println!("{text}");
                 0

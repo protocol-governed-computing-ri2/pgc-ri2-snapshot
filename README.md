@@ -56,7 +56,7 @@ $I --release <release package> --trace web_mail::DBCS_SEND_MESSAGE
 | `--serve` | Serves the same answers as a web page on `127.0.0.1:7878`. Add `--port <n>` to choose another. Its **Atoms** page shows each atom of a domain on one row, grouped under the subdomain that owns it, with the record types it reads and which of them cross a subdomain, from `platform::PBRO_OPERATIONS` (D44, D66) |
 | `--new-token <file>` | Writes a new operator token that only its owner can read. Refuses a file that exists |
 | `--release <package>` | Verifies a release package: its identity, every member's digest, that it holds nothing unlisted, each snapshot and the chain, `changed`, and each runtime attestation. A public copy may withhold the decision logs its `withheld.json` names. It writes nothing |
-| `--release <package> --trace <identity>` | Verifies the package, then follows one artifact of its head to the ledger questions behind it, each with the decision entry that confirmed the answer |
+| `--release <package> --trace <identity>...` | Verifies the package once, then follows each named artifact of its head to the ledger questions behind it, each with the decision entry that confirmed the answer |
 
 Each prints its answer and exits 0, or prints `refused:` and the reason and exits 1. The inspector
 opens a snapshot only after acceptance checks 1 to 5 pass, and refuses any question the snapshot

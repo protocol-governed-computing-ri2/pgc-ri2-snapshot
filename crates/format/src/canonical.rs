@@ -132,7 +132,7 @@ pub fn digest(bytes: &[u8]) -> String {
 /// accepts two byte forms of one value.
 pub fn from_canonical(bytes: &[u8]) -> Result<Value, Refusal> {
     let text = std::str::from_utf8(bytes).map_err(|_| Refusal("not UTF-8".into()))?;
-    let mut p = Parser { s: text.as_bytes(), i: 0 };
+    let mut p = Parser { t: text, s: text.as_bytes(), i: 0 };
     let v = p.value()?;
     if p.i != p.s.len() {
         return Err(Refusal(format!("bytes after the value at {}", p.i)));
@@ -143,7 +143,10 @@ pub fn from_canonical(bytes: &[u8]) -> Result<Value, Refusal> {
     Ok(v)
 }
 
+// The parser reads a text `from_canonical` has already checked as UTF-8: `t` is that text, and `s`
+// its bytes. Every token outside a string is ASCII, so `i` always sits on a character boundary.
 struct Parser<'a> {
+    t: &'a str,
     s: &'a [u8],
     i: usize,
 }
@@ -231,9 +234,7 @@ impl Parser<'_> {
         self.eat(b'"')?;
         let mut out = String::new();
         loop {
-            let rest = std::str::from_utf8(&self.s[self.i..]).map_err(|_| Refusal("not UTF-8".into()))?;
-            let mut chars = rest.chars();
-            let c = match chars.next() {
+            let c = match self.t[self.i..].chars().next() {
                 Some(c) => c,
                 None => return self.err("an unterminated string"),
             };
