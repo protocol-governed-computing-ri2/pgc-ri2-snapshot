@@ -145,6 +145,7 @@ fn route(snap: &Snapshot, target: &str, principal: &str, evidence: &Path) -> (&'
         "/" => page.overview(),
         "/kinds" => page.kinds(),
         "/operations" => page.operations(),
+        "/profile" => page.profile(),
         p => match p.split_once('/').map(|(_, r)| r).and_then(|r| r.split_once('/')) {
             Some(("kind", k)) => page.kind(k),
             Some(("artifact", id)) => page.artifact(id),
@@ -209,7 +210,7 @@ fn linked(text: &str) -> String {
 fn layout(title: &str, body: &str) -> String {
     format!(
         "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">\
-<title>{t} · inspect</title><style>{css}</style></head><body><header><a href=\"/\">Snapshot</a> · <a href=\"/kinds\">Kinds map</a> · <a href=\"/operations\">Atoms</a></header>\
+<title>{t} · inspect</title><style>{css}</style></head><body><header><a href=\"/\">Snapshot</a> · <a href=\"/kinds\">Kinds map</a> · <a href=\"/operations\">Atoms</a> · <a href=\"/profile\">Profile</a></header>\
 <main><h1>{t}</h1>{body}</main></body></html>",
         t = esc(title),
         css = CSS
@@ -479,6 +480,36 @@ impl Page<'_> {
         }
         body.push_str(&format!("<h2>Declaration</h2><pre>{}</pre>", linked(&pretty(&decl))));
         Ok((id.to_string(), body))
+    }
+
+    /// One table per system: a row per runtime binding, with the fuel its component's runs used
+    /// under this snapshot against the fuel each run earned.
+    fn profile(&mut self) -> Result<(String, String), String> {
+        let mut systems: Vec<String> = Vec::new();
+        for b in self.identities("domain_execution_runtime_binding")? {
+            let ns = b.split_once("::").map(|(n, _)| n.to_string()).unwrap_or_default();
+            if !systems.contains(&ns) {
+                systems.push(ns);
+            }
+        }
+        let short = |id: &str| format!("<a href=\"/artifact/{0}\"><code>{1}</code></a>", esc(id), esc(id.split_once("::").map(|(_, n)| n).unwrap_or(id)));
+        let mut body = String::from("<p class=muted>Each row is one component, with the workflow and step it serves. Fuel counts the work a run does, the same on every machine. The runs are the execution records in the evidence folder under this snapshot. Each run earns its fuel: the binding's base, plus a cost per record the store hands back and per byte of the request. Peak is the most any run used of the fuel it earned.</p>");
+        if systems.is_empty() {
+            body.push_str("<p>This snapshot binds no component.</p>");
+        }
+        for sys in systems {
+            let a = self.ask(&["steps"], &[("system", &sys)])?;
+            body.push_str(&format!("<h2>{}</h2><table><tr><th>Workflow</th><th>Step</th><th>Component</th><th>Runs</th><th>Median</th><th>95th</th><th>Max</th><th>Base</th><th>Per record</th><th>Per byte</th><th>Peak</th></tr>", esc(&sys)));
+            for r in a.get("steps").map(Value::list).unwrap_or(&[]) {
+                let n = |k: &str| match r.get(k) { Some(Value::Int(i)) => i.to_string(), _ => String::new() };
+                body.push_str(&format!(
+                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}%</td></tr>",
+                    short(r.str_at(&["workflow"]).unwrap_or("")), short(r.str_at(&["step"]).unwrap_or("")), short(r.str_at(&["component"]).unwrap_or("")),
+                    n("runs"), n("median"), n("p95"), n("max"), n("base"), n("per_record"), n("per_byte"), n("peak_percent")));
+            }
+            body.push_str("</table>");
+        }
+        Ok(("Fuel profile".into(), body))
     }
 
     fn records(&mut self, id: &str) -> Result<(String, String), String> {

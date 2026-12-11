@@ -271,15 +271,24 @@ fn field<'a>(lines: &[&'a str], key: &str) -> Option<&'a str> {
     }
 }
 
-/// Trace one artifact of the package's head back to the ledger questions behind it (P4). The
-/// package must verify first. Each answer the artifact's provenance names must have an entry in the
-/// packaged decision log that confirms it.
-pub fn trace(dir: &Path, identity: &str) -> Result<String, String> {
+/// Trace each named artifact of the package's head back to the ledger questions behind it (P4), in
+/// order, one block each. The package must verify first, once. Each answer an artifact's provenance
+/// names must have an entry in the packaged decision log that confirms it. A refusal names the
+/// artifact it stopped at.
+pub fn trace(dir: &Path, identities: &[&str]) -> Result<String, String> {
     verify(dir)?;
     let dir = dir.canonicalize().map_err(|e| e.to_string())?;
     let root = from_canonical(&read(&dir, "release.json")?).map_err(|r| r.0)?;
     let head = str_of(&root, "head", "trace")?;
     let leaves = accept::artifacts(&names::locate(&dir.join("snapshots"), head)?)?;
+    let mut blocks = Vec::new();
+    for identity in identities {
+        blocks.push(trace_one(&dir, &root, head, &leaves, identity).map_err(|why| format!("{identity}: {why}"))?);
+    }
+    Ok(blocks.join("\n\n"))
+}
+
+fn trace_one(dir: &Path, root: &Value, head: &str, leaves: &[(String, Value)], identity: &str) -> Result<String, String> {
     let (_, leaf) = leaves.iter().find(|(n, _)| n == identity).ok_or(format!("trace: the head holds no artifact {identity}"))?;
     let kind = leaf.str_at(&["envelope", "kind"]).unwrap_or("");
     let mut out = vec![format!("{identity}, of kind {kind}, in head {head}")];
@@ -291,7 +300,7 @@ pub fn trace(dir: &Path, identity: &str) -> Result<String, String> {
         return Ok(out.join("\n"));
     }
     let ledger_id = prov.get("ledger").and_then(Value::as_str).ok_or(format!("trace: {identity} names no ledger"))?;
-    let files = requirements(&dir, &root);
+    let files = requirements(dir, root);
     let (ledger_path, ledger) = files.iter().find(|(_, t)| t.lines().any(|l| l.starts_with(&format!("identity: `{ledger_id}`"))))
         .ok_or(format!("trace: the package holds no ledger {ledger_id}"))?;
     let public = dir.join("withheld.json").exists();
