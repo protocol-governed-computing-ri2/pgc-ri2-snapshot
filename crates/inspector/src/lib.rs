@@ -447,9 +447,10 @@ impl Snapshot {
     }
 
     /// The fuel profile of `system` under this snapshot: one row per runtime binding, with the
-    /// workflow and step its component serves, the binding's budget, and the fuel each run of the
-    /// component used, as the execution records under this snapshot show it. Fuel counts the same
-    /// on every machine, so the same evidence gives the same rows.
+    /// workflow and step its component serves, the binding's costs, and the fuel each run of the
+    /// component used, as the execution records under this snapshot show it. The peak is the most
+    /// any run used of the fuel it earned. Fuel counts the same on every machine, so the same
+    /// evidence gives the same rows.
     fn profile(&self, system: &str) -> Result<Vec<Value>, String> {
         let prefix = format!("{system}::");
         let mut serves: BTreeMap<String, (String, String)> = BTreeMap::new();
@@ -461,6 +462,7 @@ impl Snapshot {
             }
         }
         let mut fuel: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+        let mut peak: BTreeMap<String, i64> = BTreeMap::new();
         let under = format!("@{}", self.identity);
         for record in self.evidence_records()? {
             let Some(det) = record.get("determinative") else { continue };
@@ -471,6 +473,10 @@ impl Snapshot {
                 if let (Some(c), Some(Value::Int(f))) = (step.str_at(&["component"]), step.get("fuel")) {
                     if c.starts_with(&prefix) {
                         fuel.entry(c.to_string()).or_default().push(*f);
+                        if let Some(Value::Int(credit)) = step.get("credit").filter(|v| matches!(v, Value::Int(n) if *n > 0)) {
+                            let p = peak.entry(c.to_string()).or_default();
+                            *p = (*p).max(*f * 100 / credit);
+                        }
                     }
                 }
             }
@@ -479,7 +485,8 @@ impl Snapshot {
         for binding in self.of_kind("domain_execution_runtime_binding").into_iter().filter(|b| b.starts_with(&prefix)) {
             let d = self.artifacts[&binding].get("declaration").ok_or_else(|| format!("{binding} holds no declaration"))?;
             let component = d.str_at(&["capability"]).ok_or_else(|| format!("{binding} binds no capability"))?;
-            let budget = match d.get("budget") { Some(Value::Int(b)) if *b > 0 => *b, _ => return Err(format!("{binding} gives no budget")) };
+            let cost = |k: &str| match d.get(k) { Some(Value::Int(b)) if *b >= 0 => Ok(*b), _ => Err(format!("{binding} gives no {k}")) };
+            let (base, per_record, per_byte) = (cost("base")?, cost("per_record")?, cost("per_byte")?);
             let realizes = self.artifacts.get(component).and_then(|c| c.str_at(&["declaration", "realizes"])).unwrap_or("");
             let (workflow, step) = serves.get(realizes).cloned().ok_or_else(|| format!("{component} realizes {realizes}, which no workflow of {system} steps through"))?;
             let mut runs = fuel.get(component).cloned().unwrap_or_default();
@@ -491,12 +498,14 @@ impl Snapshot {
                 ("workflow", s(&workflow)),
                 ("step", s(&step)),
                 ("component", s(component)),
-                ("budget", Value::Int(budget)),
+                ("base", Value::Int(base)),
+                ("per_record", Value::Int(per_record)),
+                ("per_byte", Value::Int(per_byte)),
                 ("runs", Value::Int(n as i64)),
                 ("median", Value::Int(at(n.div_ceil(2)))),
                 ("p95", Value::Int(at((n * 95).div_ceil(100)))),
                 ("max", Value::Int(max)),
-                ("peak_percent", Value::Int(max * 100 / budget)),
+                ("peak_percent", Value::Int(peak.get(component).copied().unwrap_or(0))),
             ]));
         }
         Ok(rows)
