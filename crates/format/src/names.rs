@@ -5,7 +5,8 @@
 //! A release name is `<system>.<n>` for a platform, or `<domain>.<m>@<platform>.<n>` for a domain
 //! on a platform. A seal's name adds the part it sealed: `local_unsigned.0:policy`,
 //! `address_book.0@local_unsigned.0:binding`. A domain's release number is its change request's
-//! number. A name on a platform at release 0 is development.
+//! number. A name on a platform at release 0 is development. A federation's seal names the platform
+//! whose policy judged it, and its part is `manifest`: `regression_suite.0@local_unsigned.0:manifest`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -45,6 +46,13 @@ fn release(s: &str) -> Result<Release, String> {
 /// The folder that holds a platform release's own seals, beside its domains' folders.
 pub const GENESIS: &str = "genesis";
 
+/// The folder that holds every federation, beside the platforms' folders. A federation's members
+/// may stand on several platforms, so no platform folder holds it.
+pub const FEDERATIONS: &str = "federations";
+
+/// The part a federation seals.
+pub const MANIFEST: &str = "manifest";
+
 /// Read a release name: `<system>.<n>` or `<domain>.<m>@<platform>.<n>`. A domain may not be named
 /// `genesis`, since that folder holds its platform's own seals.
 pub fn parse_release(s: &str) -> Result<(Release, Option<Release>), String> {
@@ -74,11 +82,18 @@ pub fn parse(name: &str) -> Result<Name, String> {
 pub const RELEASES: &str = "releases";
 
 /// The folder of the system a seal's name belongs to, relative to the store:
-/// `<platform>.<n>/genesis/` for a genesis seal, and `<platform>.<n>/<domain>/` for a domain seal.
+/// `<platform>.<n>/genesis/` for a genesis seal, `<platform>.<n>/<domain>/` for a domain seal, and
+/// `federations/<federation>/` for a federation's manifest.
 /// Each child of a platform release's folder holds one system: its artifacts and components, each
 /// stored once, and the seals of every release (D43).
 pub fn system_folder(name: &str) -> Result<PathBuf, String> {
     let n = parse(name)?;
+    if n.part == MANIFEST {
+        if n.platform.is_none() {
+            return Err(format!("{name}: a manifest names the platform whose policy judged it: write <federation>.<m>@<platform>.<n>:{MANIFEST}"));
+        }
+        return Ok(PathBuf::from(FEDERATIONS).join(&n.own.system));
+    }
     Ok(match &n.platform {
         None => PathBuf::from(format!("{}.{}", n.own.system, n.own.number)).join(GENESIS),
         Some(p) => PathBuf::from(format!("{}.{}", p.system, p.number)).join(&n.own.system),
@@ -181,6 +196,8 @@ mod tests {
         assert!(folder("genesis.1@local_unsigned.0:policy").is_err());
         assert_eq!(folder("address_book.3@local_unsigned.1:binding").unwrap(), PathBuf::from("local_unsigned.1/address_book/releases/3/binding"));
         assert_eq!(system_folder("address_book.3@local_unsigned.1:binding").unwrap(), PathBuf::from("local_unsigned.1/address_book"));
+        assert_eq!(folder("regression_suite.2@local_unsigned.0:manifest").unwrap(), PathBuf::from("federations/regression_suite/releases/2/manifest"));
+        assert!(folder("regression_suite.2:manifest").is_err());
         assert_eq!(release_number("address_book.3@local_unsigned.1:binding").unwrap(), 3);
         assert!(folder("address_book.3@local_unsigned.1").is_err());
         assert!(folder("Address.1:policy").is_err());

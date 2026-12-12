@@ -114,7 +114,7 @@ The root is the snapshot's self-description (SN-5, SN-6). It is a mapping in can
 | `name` | The seal's name (§3.5), such as `address_book.0@local_unsigned.0:policy` |
 | `claimed_profile` | The identity of the platform profile the snapshot claims |
 | `provenance` | `{proposal, baseline, baseline_name, proposed_by, seals}`, from the proposal. `baseline` is the identity of the snapshot the seal builds on, and `baseline_name` its name, or `none` for the first. `seals` lists each part the seal changed, as `<member>.<part>` |
-| `members` | One `{member, parts}` per system, sorted by member. `parts` holds one `{part, digest, leaves}` per part the member holds, in the order `policy`, `behavior`, `binding` |
+| `members` | One `{member, parts}` per system, sorted by member. `parts` holds one `{part, digest, leaves}` per part the member holds, in the order `policy`, `behavior`, `binding`, `manifest` |
 | `projections` | One leaf entry per projection, sorted by name |
 | `integrity` | `{value: sha256_of_these_root_bytes, covers: [this_root, every_part_this_root_lists, every_leaf_this_root_lists]}` |
 
@@ -124,16 +124,19 @@ entries sorted by type, then name.
 
 **Each leaf sits in one part of one member** (D41). The member is the namespace of the leaf's name,
 such as `platform` or `address_book`. An artifact sits in its kind's part: the part of the lane the
-kind vocabulary names, `policy` or `behavior`, or the binding part it names. A component sits in its
-member's `binding` part. A part with no leaves is left out.
+kind vocabulary names, `policy` or `behavior`, or the binding part it names. A federation policy
+kind sits in the `manifest` part. A component sits in its member's `binding` part. A part with no
+leaves is left out.
 
 **A part's digest is the digest of the canonical form of its list of leaf entries.** So a seal fixes
 each part by digest, and two snapshots that share a part show the same digest for it.
 
 **Each seal changes the parts its proposal touches.** A genesis seals its parts one at a time:
 policy, then behavior on it, then binding on that. Each step is a snapshot whose baseline is the
-step before. A domain arrives in three proposals, one per part. **A snapshot is complete when every
-member holds all three parts, and only a complete snapshot runs.**
+step before. A domain arrives in three proposals, one per part. A federation arrives in one proposal, which seals
+its `manifest` part. **A snapshot is complete when every member holds the three runnable parts,
+`policy`, `behavior` and `binding`, and no other. Only a complete snapshot runs.** A federation's
+snapshot never runs.
 
 **The snapshot's identity is the digest of the root's bytes.** The root lists every leaf's digest,
 so the identity covers every constituent, the self-description included. The root names what its
@@ -153,7 +156,8 @@ authored file:
 ```text
 <store>/names.json                                    each name, bound to its identity
 <store>/<platform>.<n>/genesis/                       the platform's own system
-<store>/<platform>.<n>/<domain>/                      one folder per domain; each system's folder holds:
+<store>/<platform>.<n>/<domain>/                      one folder per domain
+<store>/federations/<federation>/                     one folder per federation; each system's folder holds:
   artifacts/<namespace>/<KIND>/<NAME>/<m>.json        each version of an artifact, under the release that first sealed it
   components/<namespace>/<NAME>/<m>.wasm              each version of a component, the same way
   releases/<m>/<part>/                                one seal of release <m>, holding:
@@ -206,6 +210,12 @@ own, and `<domain>/` each domain's, with every release of it. So no domain may b
 A seal's folder is its system's folder, then `releases/<m>/<part>/`, where `<m>` is the number of
 its release name: `local_unsigned.0:policy` sits in `local_unsigned.0/genesis/releases/0/policy/`, and
 `address_book.3@local_unsigned.1:binding` in `local_unsigned.1/address_book/releases/3/binding/`.
+
+**Federations sit beside the platforms, in `federations/`.** A federation's members may stand on
+several platforms, so no platform folder holds it. A manifest's name gives the federation's release
+and the platform whose policy judged it: `regression_suite.0@local_unsigned.0:manifest` sits in
+`federations/regression_suite/releases/0/manifest/`. Its chain reaches the genesis it sealed against,
+so acceptance reads its platform leaves in the genesis folder.
 
 **The store's names index binds each name to one identity.** `names.json` is a canonical list of
 `{identity, name}`, sorted by name. A name on a platform at release 0 is development: sealing it
