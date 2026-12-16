@@ -292,7 +292,7 @@ impl Page<'_> {
             let head = |label: &str, column: &str| format!("<th>{label}<br><span class=muted>{}</span></th>",
                 esc(&a.at(&["decided_by", column]).map(|l| l.strs().join(", ")).unwrap_or_default()));
             body.push_str(&format!("<h2>{}</h2>", esc(&sys)));
-            // one table per subdomain, in the order the atoms first name them (paper 03)
+            // one table per subdomain, in the order the atoms first name them (design 2b)
             let mut subdomains: Vec<String> = Vec::new();
             for r in &rows {
                 let sd = r.str_at(&["subdomain"]).unwrap_or("").to_string();

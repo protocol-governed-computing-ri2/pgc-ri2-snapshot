@@ -1,5 +1,5 @@
 //! The condition language: a small subset of the Common Expression Language (CEL). It matches
-//! `tools/lib/condition_language.py` in `pgc-ri2-transformation`, and `reference/CONDITION_LANGUAGE.md` there
+//! `tools/lib/condition_language.py` in `pgc-ri2-transformation`, and `design/4c_design_condition_language.md` there
 //! defines it. Construction applies a constitution's conditions with it, and the runtime evaluates a
 //! domain's rules and an ingress's authorization with it, so both read every rule the same way.
 //!
