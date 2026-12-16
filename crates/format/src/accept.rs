@@ -13,7 +13,11 @@ use crate::{canonical, digest, from_canonical, leaf_path, Value};
 pub const FORMAT: &str = "pgc-ri2-snapshot-v1";
 
 /// The three parts of every system, in the order they seal (D41).
-pub const PARTS: [&str; 3] = ["policy", "behavior", "binding"];
+pub const PARTS: [&str; 4] = ["policy", "behavior", "binding", "manifest"];
+
+/// The parts a domain or a platform needs before it runs. A federation's `manifest` part runs
+/// nothing.
+pub const RUNNABLE: [&str; 3] = ["policy", "behavior", "binding"];
 
 /// The digest of one part: the digest of the canonical form of its list of leaf entries.
 pub fn part_digest(leaves: &[Value]) -> Result<String, String> {
@@ -64,10 +68,14 @@ pub fn parts_of(root: &Value) -> Vec<(String, String)> {
     }).collect()
 }
 
-/// A snapshot is complete when every member holds all three parts. Only a complete snapshot runs.
+/// A snapshot is complete when every member holds the three runnable parts, and no other. Only a
+/// complete snapshot runs.
 pub fn complete(root: &Value) -> bool {
     let members = root.get("members").map(Value::list).unwrap_or(&[]);
-    !members.is_empty() && members.iter().all(|m| m.get("parts").map(Value::list).unwrap_or(&[]).len() == PARTS.len())
+    !members.is_empty() && members.iter().all(|m| {
+        let parts: Vec<&str> = m.get("parts").map(Value::list).unwrap_or(&[]).iter().filter_map(|p| p.get("part").and_then(Value::as_str)).collect();
+        parts == RUNNABLE
+    })
 }
 
 /// What checks 1 to 5 established about a snapshot.

@@ -52,7 +52,7 @@ Everything RI-2 names by digest rests on one rule: **the same meaning always giv
 | **Digest** | SHA-256 over the canonical bytes |
 | **Leaf** | One artifact or projection in its canonical form, or one component's bytes |
 | **Part** | A member's policy, behavior or binding: its leaves, and the digest of their list (D41) |
-| **Root** | `root.json`, which lists each member's parts and each projection, and describes the snapshot. Only a snapshot whose every member holds all three parts runs |
+| **Root** | `root.json`, which lists each member's parts and each projection, and describes the snapshot. Only a snapshot whose every member holds exactly the three runnable parts, policy, behavior and binding, runs. A federation's manifest seals a fourth part, `manifest`, in `federations/`, and never runs |
 | **Identity** | The digest of the root's bytes. It covers every leaf and the self-description |
 | **Name** | A name for people, such as `address_book.0@local_unsigned.0:binding`. The store's `names.json` binds each name to one identity (D42) |
 | **Layout** | A system's folder, `<platform>.<n>/genesis/` or `<platform>.<n>/<domain>/`, stores each version of each artifact and component once, in `artifacts/<namespace>/<KIND>/<NAME>/<m>.json` and `components/<namespace>/<NAME>/<m>.wasm`, under the release `<m>` that first sealed it (D43). Each seal is a folder `releases/<m>/<part>/`, holding `root.json` and `projections/`. A leaf the release does not store sits under a release down the seal's baseline chain |

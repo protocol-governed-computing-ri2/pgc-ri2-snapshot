@@ -146,6 +146,7 @@ fn route(snap: &Snapshot, target: &str, principal: &str, evidence: &Path) -> (&'
         "/kinds" => page.kinds(),
         "/operations" => page.operations(),
         "/profile" => page.profile(),
+        "/members" => page.members(),
         p => match p.split_once('/').map(|(_, r)| r).and_then(|r| r.split_once('/')) {
             Some(("kind", k)) => page.kind(k),
             Some(("artifact", id)) => page.artifact(id),
@@ -210,7 +211,7 @@ fn linked(text: &str) -> String {
 fn layout(title: &str, body: &str) -> String {
     format!(
         "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">\
-<title>{t} · inspect</title><style>{css}</style></head><body><header><a href=\"/\">Snapshot</a> · <a href=\"/kinds\">Kinds map</a> · <a href=\"/operations\">Atoms</a> · <a href=\"/profile\">Profile</a></header>\
+<title>{t} · inspect</title><style>{css}</style></head><body><header><a href=\"/\">Snapshot</a> · <a href=\"/kinds\">Kinds map</a> · <a href=\"/operations\">Atoms</a> · <a href=\"/profile\">Profile</a> · <a href=\"/members\">Members</a></header>\
 <main><h1>{t}</h1>{body}</main></body></html>",
         t = esc(title),
         css = CSS
@@ -510,6 +511,27 @@ impl Page<'_> {
             body.push_str("</table>");
         }
         Ok(("Fuel profile".into(), body))
+    }
+
+    /// One table per federation manifest the snapshot holds: each member domain, its release, and
+    /// the identity of the release's sealed binding. The manifest points to each member, and copies
+    /// nothing from it.
+    fn members(&mut self) -> Result<(String, String), String> {
+        let manifests = self.identities("federation_manifest")?;
+        let mut body = String::from("<p class=muted>A federation composes domain releases. Its manifest names each member by its release and by the identity of the release's sealed binding. Each member keeps its own ledger, snapshot chain and owner.</p>");
+        if manifests.is_empty() {
+            body.push_str("<p>This snapshot holds no federation manifest.</p>");
+        }
+        for m in manifests {
+            let a = self.artifact_read(&m)?;
+            body.push_str(&format!("<h2><a href=\"/artifact/{0}\"><code>{0}</code></a></h2><table><tr><th>Domain</th><th>Release</th><th>Binding</th></tr>", esc(&m)));
+            for member in a.at(&["declaration", "members"]).map(Value::list).unwrap_or(&[]) {
+                let f = |k: &str| esc(member.str_at(&[k]).unwrap_or(""));
+                body.push_str(&format!("<tr><td>{}</td><td><code>{}</code></td><td><code>{}</code></td></tr>", f("domain"), f("release"), f("binding")));
+            }
+            body.push_str("</table>");
+        }
+        Ok(("Members".into(), body))
     }
 
     fn records(&mut self, id: &str) -> Result<(String, String), String> {
