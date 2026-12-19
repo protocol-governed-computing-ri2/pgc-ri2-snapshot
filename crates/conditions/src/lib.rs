@@ -683,6 +683,10 @@ fn call(name: &str, a: &[V], ctx: &Ctx) -> Result<V, String> {
             (V::Str(_), other) => return Err(format!("starts_with() needs a string prefix, found {}", short(other, 40))),
             _ => false,
         }),
+        "identity_namespace" => {
+            let i = st(&arg(0)?, "identity_namespace()")?;
+            s(i.split_once("::").map(|(n, _)| n).ok_or("identity_namespace() needs an identity")?)
+        }
         "identity_name" => {
             let i = st(&arg(0)?, "identity_name()")?;
             let after = i.split_once("::").map(|(_, n)| n).ok_or("identity_name() needs an identity")?;
