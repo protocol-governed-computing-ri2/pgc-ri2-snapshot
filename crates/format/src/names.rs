@@ -166,7 +166,25 @@ pub fn write_index(store: &Path, index: &BTreeMap<String, String>) -> Result<(),
     ]))).collect());
     let bytes = canonical(&list).map_err(|r| r.0)?;
     std::fs::create_dir_all(store).map_err(|e| e.to_string())?;
-    std::fs::write(store.join(INDEX), bytes).map_err(|e| e.to_string())
+    // the index changes whole: a reader sees the old file or the new one, never a part
+    let tmp = store.join(format!(".{INDEX}.{}", std::process::id()));
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, store.join(INDEX)).map_err(|e| e.to_string())
+}
+
+/// The file whose lock a store's names index changes under.
+pub const LOCK: &str = ".names.lock";
+
+/// Bind one name to an identity in a store's names index. Seals may run at once, so each takes the
+/// store's lock, reads the index again under it, adds its own name and writes the index whole. No
+/// seal loses another's name. The lock ends when the binding does.
+pub fn bind(store: &Path, name: &str, identity: &str) -> Result<(), String> {
+    std::fs::create_dir_all(store).map_err(|e| e.to_string())?;
+    let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(store.join(LOCK)).map_err(|e| format!("{LOCK}: {e}"))?;
+    lock.lock().map_err(|e| format!("{LOCK}: {e}"))?;
+    let mut index = read_index(store)?;
+    index.insert(name.to_string(), identity.to_string());
+    write_index(store, &index)
 }
 
 /// The folder of the snapshot an identity names, found through the store's names index.
@@ -188,6 +206,22 @@ pub fn placed(dir: &Path) -> Result<(String, String, PathBuf), String> {
 
 #[cfg(test)]
 mod tests {
+    /// Seals that bind at the same time each keep their name in the index.
+    #[test]
+    fn bindings_at_once_each_keep_their_name() {
+        let store = std::env::temp_dir().join(format!("names-bind-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&store);
+        let threads: Vec<_> = (0..16).map(|n| {
+            let store = store.clone();
+            std::thread::spawn(move || bind(&store, &format!("d{n}.0@p.0:behavior"), &format!("{}{:02x}", "f".repeat(62), n)).unwrap())
+        }).collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(read_index(&store).unwrap().len(), 16);
+        let _ = std::fs::remove_dir_all(&store);
+    }
+
     use super::*;
 
     #[test]
