@@ -518,18 +518,26 @@ impl Page<'_> {
     /// nothing from it.
     fn members(&mut self) -> Result<(String, String), String> {
         let manifests = self.identities("federation_manifest")?;
-        let mut body = String::from("<p class=muted>A federation composes domain releases. Its manifest names each member by its release and by the identity of the release's sealed binding. Each member keeps its own ledger, snapshot chain and owner.</p>");
+        let mut body = String::from("<p class=muted>A federation composes domain releases. Its manifest names each member by its release and by the identity of the release's executable seal, and lists the services one member may ask of another. Each member keeps its own ledger, snapshot chain and owner.</p>");
         if manifests.is_empty() {
             body.push_str("<p>This snapshot holds no federation manifest.</p>");
         }
         for m in manifests {
             let a = self.artifact_read(&m)?;
-            body.push_str(&format!("<h2><a href=\"/artifact/{0}\"><code>{0}</code></a></h2><table><tr><th>Domain</th><th>Release</th><th>Binding</th></tr>", esc(&m)));
+            body.push_str(&format!("<h2><a href=\"/artifact/{0}\"><code>{0}</code></a></h2><table><tr><th>Domain</th><th>Release</th><th>Seal</th></tr>", esc(&m)));
             for member in a.at(&["declaration", "members"]).map(Value::list).unwrap_or(&[]) {
                 let f = |k: &str| esc(member.str_at(&[k]).unwrap_or(""));
-                body.push_str(&format!("<tr><td>{}</td><td><code>{}</code></td><td><code>{}</code></td></tr>", f("domain"), f("release"), f("binding")));
+                body.push_str(&format!("<tr><td>{}</td><td><code>{}</code></td><td><code>{}</code></td></tr>", f("domain"), f("release"), f("seal")));
             }
             body.push_str("</table>");
+            let requests = a.at(&["declaration", "requests"]).map(Value::list).unwrap_or(&[]);
+            if !requests.is_empty() {
+                body.push_str("<table><tr><th>Caller</th><th>May ask</th></tr>");
+                for r in requests {
+                    body.push_str(&format!("<tr><td>{}</td><td><code>{}</code></td></tr>", esc(r.str_at(&["caller"]).unwrap_or("")), esc(r.str_at(&["contract"]).unwrap_or(""))));
+                }
+                body.push_str("</table>");
+            }
         }
         Ok(("Members".into(), body))
     }
