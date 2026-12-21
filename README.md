@@ -69,11 +69,43 @@ identifies the actor declared with `operator_token`. The file must be readable b
 and owned by the account that owns the snapshot. `--as` names an actor declared with
 `declared_name`. A reader that shows neither is unidentified, and the inspector refuses it unless
 the profile gives every caller standing. Each read and each refusal writes a `read` record into `--evidence`. The web page
-starts only with the token, prints one address that carries it, and keeps it in a cookie. A release
+starts only with the token and uses a private address to set a browser cookie. A release
 check, `--release`, needs no token: a stranger checks a release without access to the platform
 (AI-16).
 
 ## The web page
+
+On macOS use `--serve --open` or `--serve --port 7879 --open` to open the
+authenticated page directly. Otherwise open the full URL, including the private
+`?token=…` query. The browser then sends the operator cookie on subsequent
+requests. If the page reports an unidentified reader, reopen that URL and
+allow cookies on `127.0.0.1`. The operator is identified by the token alone.
+
+The header identifies the open release, its platform, the reader and the
+snapshot digest. A genesis shows platform rules. Open a domain release for
+its workflow rules or a federation manifest for permitted calls.
+
+**Rules** (`/rules`) lists requirements, conditions, authorizations, guards and
+requests. Choose a category or source artifact in the sidebar. Use **Apply**
+to combine search terms with a system, enforcement stage, evidence type or
+declared gap. Counts show how many entries would match each choice with the
+other filters in effect. The header counts artifact leaves against all leaves,
+including WASM components and projections. CS and CT declarations count as
+artifacts. Their compiled WebAssembly implementations count as component leaves.
+The Rules view counts distinct source artifacts
+against all artifacts that contribute rules. The number beside each source
+counts matching entries within that artifact. Open a card for its declared fields, matching checks,
+source link and raw JSON. Artifact pages link back to their rules.
+
+**Compare patterns** carries the selection to **Patterns** (`/patterns`).
+It groups identical checks, authorizations, messages and repeated requirement
+IDs. It also shows declared gap values, requirements with several checks and
+constitution conditions without a local enforcement reference. These are
+review aids. Only the source declaration determines what a check means.
+
+Expanding a card or collapsing a list uses the current page. Submitting filters
+or following links makes fresh recorded reads. Append `?json` (or `&json` with
+existing filters) to inspect the underlying answers before display filtering.
 
 The page shows the snapshot, a map of its kinds, each kind with its contract's fields, each artifact
 with its links, each constitution's rows, and the records about any identity. Add `?json` to a

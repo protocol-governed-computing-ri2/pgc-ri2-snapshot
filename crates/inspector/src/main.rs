@@ -3,7 +3,7 @@
 //! `inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] <read> [<input>=<value> ...]`
 //! prints the answer in canonical form, or the refusal. `--reads` lists the declared reads. `--show
 //! <name>` prints one leaf indented for people, and `--view <name>` prints its reading view.
-//! `--serve [--port <n>]` serves the answers as a web page on 127.0.0.1. Every form opens the
+//! `--serve [--port <n>] [--open]` serves the answers as a web page on 127.0.0.1. Every form opens the
 //! snapshot only after acceptance checks 1 to 5 pass.
 //!
 //! **Every read is determined, and leaves a record in the evidence folder** (`access.rs`). The
@@ -30,7 +30,7 @@ const USAGE: &str = "usage: inspect <snapshot-dir> --evidence <dir> [--token <fi
        inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --reads
        inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --show <leaf-name>
        inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --view <leaf-name>
-       inspect <snapshot-dir> --evidence <dir> --token <file> --serve [--port <n>]
+       inspect <snapshot-dir> --evidence <dir> --token <file> --serve [--port <n>] [--open]
        inspect --new-token <file>
        inspect --release <package> [--trace <identity>... | --view <identity>...]";
 
@@ -149,11 +149,18 @@ fn run(a: &[&str]) -> i32 {
             }
             Err(why) => refuse_read(why),
         },
-        ["--serve"] => web::serve(&snap, 7878, token, evidence),
-        ["--serve", "--port", p] => match p.parse() {
-            Ok(port) => web::serve(&snap, port, token, evidence),
-            Err(_) => refuse(&format!("{p} is not a port")),
-        },
+        ["--serve", options @ ..] => {
+            let args = options.strip_suffix(&["--open"]).unwrap_or(options);
+            let port = match args {
+                [] => 7878,
+                ["--port", p] => match p.parse() {
+                    Ok(port) => port,
+                    Err(_) => return refuse(&format!("{p} is not a port")),
+                },
+                _ => return refuse(USAGE),
+            };
+            web::serve(&snap, port, token, evidence, args.len() != options.len())
+        }
         [read, inputs @ ..] if !read.starts_with("--") => {
             let mut parsed = Inputs::new();
             for i in inputs {

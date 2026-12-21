@@ -7,7 +7,7 @@
 //! network and runs no script.
 //!
 //! **Reaching 127.0.0.1 gives no standing (AI-18).** When a platform actor is declared with
-//! `operator_token`, the server starts only with that token, and prints one address that carries
+//! `operator_token`, the server starts only with that token, and opens or prints an address that carries
 //! it. The browser shows the token once, in `?token=`, and the server keeps it in a cookie after
 //! that. `?as=` names an actor declared with `declared_name`. Every other request is unidentified,
 //! and gets a refusal with a record unless the profile gives every caller standing.
@@ -21,9 +21,11 @@ use pgc_ri2_snapshot_format::Value;
 use pgc_ri2_snapshot_inspector::access::{same_token, UNIDENTIFIED};
 use pgc_ri2_snapshot_inspector::{canonical_text, map, pretty, Inputs, Snapshot};
 
+mod rules;
+
 const COOKIE: &str = "ri2_token";
 
-pub fn serve(snap: &Snapshot, port: u16, token: Option<String>, evidence: &Path) -> i32 {
+pub fn serve(snap: &Snapshot, port: u16, token: Option<String>, evidence: &Path, open: bool) -> i32 {
     if let (Ok(actor), None) = (snap.token_holder(), &token) {
         println!("refused: the operator token identifies {actor}, and the page needs it: give --token <file>");
         return 1;
@@ -35,9 +37,19 @@ pub fn serve(snap: &Snapshot, port: u16, token: Option<String>, evidence: &Path)
             return 1;
         }
     };
-    match &token {
-        Some(t) => println!("serving snapshot {} at http://127.0.0.1:{port}/?token={t}", snap.identity),
-        None => println!("serving snapshot {} at http://127.0.0.1:{port}/", snap.identity),
+    let port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+    let mut url = format!("http://127.0.0.1:{port}/");
+    if let Some(t) = &token {
+        url.push_str("?token=");
+        url.push_str(t);
+    }
+    if open && open_browser(&url) {
+        println!("serving snapshot {} on port {port} in your browser", snap.identity);
+    } else {
+        if open {
+            eprintln!("Could not open the browser automatically. Open the complete private URL below.");
+        }
+        println!("serving snapshot {} at {url}", snap.identity);
     }
     for stream in listener.incoming() {
         if let Ok(stream) = stream {
@@ -46,6 +58,25 @@ pub fn serve(snap: &Snapshot, port: u16, token: Option<String>, evidence: &Path)
     }
     0
 }
+
+#[cfg(target_os = "macos")]
+fn open_browser(url: &str) -> bool {
+    // Pass the private URL on stdin so the token never appears in the process arguments.
+    use std::process::{Command, Stdio};
+    let Ok(mut child) = Command::new("/usr/bin/osascript")
+        .args(["-l", "JavaScript"])
+        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
+    // The URL consists only of a fixed loopback origin, a numeric port and an optional hex token.
+    let sent = child.stdin.take().is_some_and(|mut input| writeln!(input, r#"
+        ObjC.import("AppKit");
+        const url = $.NSURL.URLWithString("{url}");
+        if (!$.NSWorkspace.sharedWorkspace.openURL(url)) throw Error("Could not open URL");
+    "#).is_ok());
+    child.wait().is_ok_and(|status| status.success()) && sent
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_browser(_url: &str) -> bool { false }
 
 /// The reader's principal: the actor the operator token identifies, when the request shows the
 /// token in its query or its cookie; the actor it names in `?as=`, when that actor is declared with
@@ -67,14 +98,36 @@ fn reader(snap: &Snapshot, request: &str, query: &str, token: Option<&str>) -> (
     (named.unwrap_or_else(|| UNIDENTIFIED.into()), false)
 }
 
+// A request can span several TCP packets. Never decide standing on partial headers.
+fn request_head(stream: &mut impl Read) -> std::io::Result<String> {
+    let mut buf = [0u8; 16384];
+    let mut n = 0;
+    while n < buf.len() {
+        let start = n.saturating_sub(3);
+        let read = stream.read(&mut buf[n..])?;
+        if read == 0 { break; }
+        n += read;
+        if let Some(end) = buf[start..n].windows(4).position(|s| s == b"\r\n\r\n") {
+            return Ok(String::from_utf8_lossy(&buf[..start + end + 4]).into_owned());
+        }
+    }
+    Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "incomplete or oversized HTTP headers"))
+}
+
 fn handle(snap: &Snapshot, mut stream: TcpStream, token: Option<&str>, evidence: &Path) -> std::io::Result<()> {
-    let mut buf = [0u8; 8192];
-    let n = stream.read(&mut buf)?;
-    let request = String::from_utf8_lossy(&buf[..n]);
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
+    let request = request_head(&mut stream)?;
     let mut parts = request.split_whitespace();
     let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or("/"));
     let query = target.split_once('?').map_or("", |(_, q)| q);
     let (principal, keep) = reader(snap, &request, query, token);
+    if principal == UNIDENTIFIED && token.is_some() && target.split('?').next() == Some("/") {
+        if query.split('&').any(|pair| pair.starts_with("token=")) {
+            eprintln!("Inspector sign-in failed. The browser sent a token that does not match this server.");
+        } else {
+            eprintln!("Inspector sign-in failed. The browser sent no token in the URL and no valid operator cookie.");
+        }
+    }
     let (status, kind, body) = if method != "GET" {
         ("405 Method Not Allowed", "text/plain", "The inspector answers GET requests only.\n".to_string())
     } else {
@@ -85,7 +138,7 @@ fn handle(snap: &Snapshot, mut stream: TcpStream, token: Option<&str>, evidence:
         _ => String::new(),
     };
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\n{cookie}Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\n{cookie}Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
         body.len()
     );
     stream.write_all(head.as_bytes())?;
@@ -130,7 +183,14 @@ fn route(snap: &Snapshot, target: &str, principal: &str, evidence: &Path) -> (&'
     // A reader without standing gets one refusal, with its record, and no page (SM-13).
     if snap.standing(principal).is_err() {
         let why = snap.determined(principal, evidence, &format!("page:{path}"), &Inputs::new(), |_| Ok(())).err().unwrap_or_default();
-        return ("403 Forbidden", "text/html", layout("Refused", &format!("<p class=refused>refused: {}</p>", esc(&why))));
+        let help = if principal == UNIDENTIFIED && snap.token_holder().is_ok() {
+            if query.split('&').any(|pair| pair.starts_with("token=")) {
+                "<p>The URL token does not match this inspector. Use this server’s current URL or restart with <code>--serve --open</code> on macOS.</p>"
+            } else {
+                "<p>No URL token or valid operator cookie arrived. On macOS restart with <code>--serve --open</code>. Otherwise open the full URL printed by the inspector. Allow cookies for 127.0.0.1.</p>"
+            }
+        } else { "" };
+        return ("403 Forbidden", "text/html", layout("Refused", &format!("<p class=refused>refused: {}</p>{help}", esc(&why)), None));
     }
     if let Some(read) = path.strip_prefix("/read/") {
         let inputs: Inputs = query.split('&').filter_map(|q| q.split_once('=')).filter(|(k, _)| !["token", "as"].contains(k))
@@ -145,13 +205,14 @@ fn route(snap: &Snapshot, target: &str, principal: &str, evidence: &Path) -> (&'
         "/" => page.overview(),
         "/kinds" => page.kinds(),
         "/operations" => page.operations(),
+        "/rules" | "/patterns" => page.rules(query, path == "/patterns"),
         "/profile" => page.profile(),
         "/members" => page.members(),
         p => match p.split_once('/').map(|(_, r)| r).and_then(|r| r.split_once('/')) {
             Some(("kind", k)) => page.kind(k),
             Some(("artifact", id)) => page.artifact(id),
             Some(("records", id)) => page.records(id),
-            _ => return ("404 Not Found", "text/html", layout("Not found", &format!("<p>No page at <code>{}</code>.</p>", esc(&path)))),
+            _ => return ("404 Not Found", "text/html", layout("Not found", &format!("<p>No page at <code>{}</code>.</p>", esc(&path)), None)),
         },
     };
     if json {
@@ -159,8 +220,8 @@ fn route(snap: &Snapshot, target: &str, principal: &str, evidence: &Path) -> (&'
         return ("200 OK", "application/json", canonical_text(&used) + "\n");
     }
     match built {
-        Ok((title, body)) => ("200 OK", "text/html", layout(&title, &body)),
-        Err(why) => ("400 Bad Request", "text/html", layout("Refused", &format!("<p class=refused>refused: {}</p>", esc(&why)))),
+        Ok((title, body)) => ("200 OK", "text/html", layout(&title, &body, Some((&path, snap, principal)))),
+        Err(why) => ("400 Bad Request", "text/html", layout("Refused", &format!("<p class=refused>refused: {}</p>", esc(&why)), None)),
     }
 }
 
@@ -208,24 +269,42 @@ fn linked(text: &str) -> String {
     out
 }
 
-fn layout(title: &str, body: &str) -> String {
-    format!(
-        "<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content=\"width=device-width, initial-scale=1\">\
-<title>{t} · inspect</title><style>{css}</style></head><body><header><a href=\"/\">Snapshot</a> · <a href=\"/kinds\">Kinds map</a> · <a href=\"/operations\">Atoms</a> · <a href=\"/profile\">Profile</a> · <a href=\"/members\">Members</a></header>\
-<main><h1>{t}</h1>{body}</main></body></html>",
-        t = esc(title),
-        css = CSS
-    )
+fn context(snap: &Snapshot, principal: &str) -> String {
+    let mut fields = String::new();
+    let mut field = |label: &str, value: &str| {
+        fields.push_str(&format!("<div><dt>{label}</dt><dd>{}</dd></div>", esc(value)));
+    };
+    if let Ok(name) = pgc_ri2_snapshot_format::names::parse(&snap.name) {
+        let platform = name.platform.as_ref().unwrap_or(&name.own);
+        field("Platform", &format!("{}.{}", platform.system, platform.number));
+        if name.platform.is_some() {
+            field(if name.part == "manifest" { "Federation" } else { "Domain" }, &name.own.system);
+        }
+        field("Release", &name.own.number.to_string());
+        field("Part", &name.part);
+    }
+    field("Artifact leaves", &format!("{} of {}", snap.artifact_count(), snap.leaves));
+    let actor = snap.actors().into_iter().find(|(id, _, _)| *id == principal)
+        .map(|(_, name, _)| name).unwrap_or(principal);
+    field("Reader", actor);
+    format!(r#"<dl class="context wrap">{fields}<div><dt>Identity</dt><dd><a href="/" title="{}"><code>{}…</code></a></dd></div></dl>"#,
+        esc(&snap.identity), esc(&snap.identity.chars().take(12).collect::<String>()))
 }
 
-const CSS: &str = ":root{--bg:#fbfaf7;--fg:#1f2328;--muted:#5d6670;--line:#d8dde3;--accent:#1f5fa8;--box:#ffffff}\
-@media (prefers-color-scheme: dark){:root{--bg:#16181b;--fg:#e6e8eb;--muted:#9aa3ad;--line:#33383f;--accent:#7fb0ea;--box:#1e2126}}\
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}\
-header{padding:10px 16px;border-bottom:1px solid var(--line);font-size:14px}main{padding:8px 16px 40px;max-width:1100px}\
-a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}h1{font-size:22px;margin:14px 0}h2{font-size:17px;margin:22px 0 8px}\
-table{border-collapse:collapse;margin:6px 0;font-size:14px}td,th{border-bottom:1px solid var(--line);padding:4px 10px 4px 0;text-align:left;vertical-align:top}\
-th{color:var(--muted);font-weight:600}code,pre{font:13px/1.45 ui-monospace,Menlo,monospace}pre{background:var(--box);border:1px solid var(--line);padding:10px;overflow-x:auto}\
-.muted{color:var(--muted)}.refused{color:#b3261e}svg text{fill:var(--fg);font:12px system-ui,sans-serif}svg .cat{fill:var(--muted);font-weight:600}";
+fn layout(title: &str, body: &str, page: Option<(&str, &Snapshot, &str)>) -> String {
+    let mut nav = String::new();
+    for (path, label) in [("/", "Snapshot"), ("/kinds", "Kinds map"), ("/operations", "Atoms"),
+                          ("/rules", "Rules"), ("/patterns", "Patterns"), ("/profile", "Profile"), ("/members", "Members")] {
+        let current = if page.is_some_and(|(p, _, _)| p == path) { " aria-current=page" } else { "" };
+        nav.push_str(&format!(r#"<a href="{path}"{current}>{label}</a>"#));
+    }
+    let context = page.map(|(_, snap, principal)| context(snap, principal)).unwrap_or_default();
+    format!(r#"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1">
+<title>{t} · RI-2 Inspector</title><style>{css}</style></head><body>
+<header><div class="bar wrap"><strong>RI-2 <span>Inspector</span></strong><nav aria-label="Inspector">{nav}</nav></div></header>
+{context}<main class=wrap><h1>{t}</h1>{body}</main></body></html>"#,
+        t = esc(title), css = include_str!("web/inspector.css"))
+}
 
 /// One page: the reads it asked, in order, so `?json` can show them.
 struct Page<'a> {
@@ -303,7 +382,9 @@ impl Page<'_> {
             let mut seen: BTreeMap<String, usize> = BTreeMap::new();
             for sd in &subdomains {
                 let title = if sd.is_empty() { "<span class=muted>no subdomain</span>".to_string() } else { format!("Subdomain {}", short(sd)) };
-                body.push_str(&format!("<h3>{title}</h3><table><tr>{}{}{}{}{}{}{}<th>Reads</th></tr>",
+                let count = rows.iter().filter(|r| r.str_at(&["subdomain"]).unwrap_or("") == sd).count();
+                let total = rows.len();
+                body.push_str(&format!("<h3>{title} <span class=muted>· {count} of {total} workflows</span></h3><table><tr>{}{}{}{}{}{}{}<th>Reads</th></tr>",
                     head("Workflow", "workflow"), head("Ingress", "ingress"), head("Egress", "egress"),
                     head("Steps", "steps"), head("Capabilities", "capabilities"), head("Bindings", "bindings"), head("Events", "announces")));
                 for r in rows.iter().filter(|r| r.str_at(&["subdomain"]).unwrap_or("") == sd) {
@@ -341,8 +422,12 @@ impl Page<'_> {
     fn overview(&mut self) -> Result<(String, String), String> {
         let me = self.ask(&["snapshot", "constituents", "claimed_profile"], &[])?;
         let vocab = self.vocabulary()?;
+        let artifacts = self.snap.artifact_count();
+        let projections = self.snap.projection_count();
+        let components = self.snap.leaves - artifacts - projections;
         let mut body = format!(
-            "<p>Identity <code>{}</code><br>Claims {}<br>{} leaves, {} constituents in the store index</p>\
+            "<p>Identity <code>{}</code><br>Claims {}<br><b>{} leaves</b> · {artifacts} artifacts · {components} WASM components · {projections} projections</p>\
+<p class=muted>Artifacts include CS and CT declarations. WASM components implement side effects (CS) and transforms (CT). The store index lists {} constituents and excludes itself.</p>\
 <p class=muted>The inspector opened this snapshot after acceptance checks 1 to 5 passed: identity, integrity, totality, the claimed profile and the store index. Check 6, the composition rules, runs in construction (<code>construct --accept</code>).</p>",
             esc(&self.snap.identity), link(me.str_at(&["claimed_profile"]).unwrap_or("")), self.snap.leaves,
             me.get("constituents").map(|c| c.list().len()).unwrap_or(0)
@@ -356,16 +441,18 @@ impl Page<'_> {
             }
         }
         for lane in lanes {
-            body.push_str(&format!("<h2>{}</h2><table><tr><th>Code</th><th>Kind</th><th>Category</th><th>Artifacts</th></tr>", esc(&lane.replace('_', " "))));
+            let mut lane_total = 0;
+            let mut table = String::from("<table><tr><th>Code</th><th>Kind</th><th>Category</th><th>Artifacts</th></tr>");
             for e in entries.iter().filter(|e| group(e) == Some(lane.as_str())) {
                 let kind = e.str_at(&["kind"]).unwrap_or("");
                 let n = self.identities(kind)?.len();
-                body.push_str(&format!(
+                lane_total += n;
+                table.push_str(&format!(
                     "<tr><td><code>{}</code></td><td><a href=\"/kind/{k}\">{k}</a></td><td>{}</td><td>{n}</td></tr>",
                     esc(e.str_at(&["code"]).unwrap_or("")), esc(e.str_at(&["category"]).unwrap_or("")), k = esc(kind)
                 ));
             }
-            body.push_str("</table>");
+            body.push_str(&format!("<h2>{} <span class=muted>· {lane_total} of {artifacts} artifacts</span></h2>{table}</table>", esc(&lane.replace('_', " "))));
         }
         Ok(("Snapshot".into(), body))
     }
@@ -419,7 +506,7 @@ impl Page<'_> {
             y += rows_h[ci];
         }
         svg.push_str("</svg>");
-        let mut body = format!("<p class=muted>Each box is a kind, in the column of its lane and the row of its category. The number counts the artifacts of that kind.</p>{svg}");
+        let mut body = format!("<p class=muted>Each box counts artifacts of one kind across the {} artifacts in this snapshot. Columns show lanes and rows show categories.</p>{svg}", self.snap.artifact_count());
         body.push_str("<h2>What each category may refer to</h2><table><tr><th>Category</th><th>May refer to</th><th>Authority</th><th>Runs</th></tr>");
         for c in &categories {
             body.push_str(&format!(
@@ -457,11 +544,11 @@ impl Page<'_> {
             body.push_str("</table>");
         }
         let ids = self.identities(kind)?;
-        body.push_str(&format!("<h2>Artifacts ({})</h2><ul>", ids.len()));
+        body.push_str(&format!("<h2>Artifacts of this kind <span class=muted>· {} of {} in this snapshot</span></h2><ol>", ids.len(), self.snap.artifact_count()));
         for id in &ids {
             body.push_str(&format!("<li>{}</li>", link(id)));
         }
-        body.push_str("</ul>");
+        body.push_str("</ol>");
         Ok((format!("Kind {kind}"), body))
     }
 
@@ -475,6 +562,13 @@ impl Page<'_> {
             if governed.is_empty() { "genesis".into() } else { governed.join(", ") },
             k = esc(&kind), i = esc(id)
         );
+        let ids = self.identities(&kind)?;
+        if let Some(i) = ids.iter().position(|value| value == id) {
+            body.push_str(&format!("<p>Artifact {} of {} in this kind</p>", i + 1, ids.len()));
+        }
+        if rules::KINDS.contains(&kind.as_str()) {
+            body.push_str(&format!(r#"<a href="/rules?source={}">Browse rules from this artifact →</a>"#, esc(id)));
+        }
         let decl = a.get("declaration").cloned().unwrap_or(Value::List(vec![]));
         if kind == "platform_constitution" || kind == "domain_constitution" {
             body.push_str(&rows(id, &decl));

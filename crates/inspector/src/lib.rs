@@ -25,6 +25,8 @@ pub type Inputs = BTreeMap<String, String>;
 
 /// A sealed snapshot that passed acceptance checks 1 to 5, held in memory for reading.
 pub struct Snapshot {
+    /// Release name from the accepted root, for the inspector header.
+    pub name: String,
     pub identity: String,
     pub claimed: String,
     pub leaves: usize,
@@ -138,8 +140,15 @@ impl Snapshot {
             let v = from_canonical(&leaf.bytes).map_err(|r| format!("projection {name}: {}", r.0))?;
             projections.insert(name.clone(), v);
         }
-        Ok(Snapshot { identity: c.identity, claimed: c.claimed, leaves: c.leaves, artifacts, order, projections, evidence: evidence.map(Path::to_path_buf) })
+        let name = c.root.str_at(&["name"]).unwrap_or_default().to_string();
+        Ok(Snapshot { name, identity: c.identity, claimed: c.claimed, leaves: c.leaves, artifacts, order, projections, evidence: evidence.map(Path::to_path_buf) })
     }
+
+    /// Artifact leaves in the accepted root, in contrast to all leaves.
+    pub fn artifact_count(&self) -> usize { self.order.len() }
+
+    /// Includes the store index itself.
+    pub fn projection_count(&self) -> usize { self.projections.len() }
 
     /// Every read the snapshot declares, by identity, with its declaration.
     pub fn reads(&self) -> Vec<(&str, &Value)> {
