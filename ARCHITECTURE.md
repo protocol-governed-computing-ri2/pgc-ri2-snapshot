@@ -101,7 +101,7 @@ finds each question in the packaged ledger and the entry that confirmed each ans
 decision log, each by the identity its header declares. `--view <identity>...` prints the reading
 view of each artifact, written from its leaf alone; `--view <name>` does the same on a sealed snapshot,
 as a read that leaves a record. The package holds no views (D63). The design is
-`pgc-ri2-transformation/reference/RELEASE_PACKAGE.md`.
+`pgc-ri2-transformation/design/4d_design_release_package.md`.
 
 ## 6. One condition language, two readers
 
@@ -203,5 +203,5 @@ must fail at the check it targets.
 ## 12. Where the architecture is explained
 
 - `SPECIFICATION.md`: the bytes, for anyone writing a second checker.
-- `pgc-ri2-transformation/reference/CONDITION_LANGUAGE.md`: the condition language.
-- `pgc-ri2-transformation/reference/DESIGN.md`: the snapshot in the spine.
+- `pgc-ri2-transformation/design/4c_design_condition_language.md`: the condition language.
+- `pgc-ri2-transformation/design/DESIGN.md`: the snapshot in the spine.

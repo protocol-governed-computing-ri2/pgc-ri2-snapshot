@@ -1,5 +1,5 @@
 //! The condition language: a small subset of the Common Expression Language (CEL). It matches
-//! `tools/lib/condition_language.py` in `pgc-ri2-transformation`, and `reference/CONDITION_LANGUAGE.md` there
+//! `tools/lib/condition_language.py` in `pgc-ri2-transformation`, and `design/4c_design_condition_language.md` there
 //! defines it. Construction applies a constitution's conditions with it, and the runtime evaluates a
 //! domain's rules and an ingress's authorization with it, so both read every rule the same way.
 //!
@@ -683,6 +683,10 @@ fn call(name: &str, a: &[V], ctx: &Ctx) -> Result<V, String> {
             (V::Str(_), other) => return Err(format!("starts_with() needs a string prefix, found {}", short(other, 40))),
             _ => false,
         }),
+        "identity_namespace" => {
+            let i = st(&arg(0)?, "identity_namespace()")?;
+            s(i.split_once("::").map(|(n, _)| n).ok_or("identity_namespace() needs an identity")?)
+        }
         "identity_name" => {
             let i = st(&arg(0)?, "identity_name()")?;
             let after = i.split_once("::").map(|(_, n)| n).ok_or("identity_name() needs an identity")?;
