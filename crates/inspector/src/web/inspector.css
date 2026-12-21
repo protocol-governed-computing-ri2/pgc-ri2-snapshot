@@ -111,3 +111,18 @@ small{color:var(--warn);background:var(--sand);border-radius:5px;font-size:12px;
   .bar a{padding-block:10px}
   table{display:block;overflow:auto;overflow-wrap:normal}
 }
+
+/* The store groups releases by system and platform. */
+.catalog{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,365px),1fr));align-items:start;gap:16px;margin-top:22px}
+.catalog section{background:var(--box);border-radius:10px;border:1px solid var(--line);padding:16px 18px 6px}
+.catalog h2{margin:0}
+.catalog p{margin:2px 0 14px;font-size:13px}
+.release,.pins{display:flex;align-items:baseline;gap:8px 16px;flex-wrap:wrap;font-size:14px}
+.release{padding:10px 0;border-top:1px solid var(--line)}
+.release b{min-width:66px}
+.release span small{display:block;color:var(--muted);font-variant-numeric:tabular-nums}
+.release b small,.pins span{color:var(--accent);background:var(--wash);padding:3px 6px;border-radius:5px}
+.release a,.pins a{font-weight:600}
+.pins{margin:0 0 22px}
+.filters.compare{grid-template-columns:1fr 1fr auto}
+@media(max-width:850px){.filters.compare{grid-template-columns:minmax(0,1fr)}}

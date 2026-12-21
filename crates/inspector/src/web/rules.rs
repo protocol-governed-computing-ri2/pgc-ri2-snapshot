@@ -13,7 +13,8 @@ pub(super) const KINDS: [&str; 6] = [
     "kind_contract",
 ];
 
-struct Rule {
+pub(super) struct Rule {
+    origin: String,
     source: String,
     category: &'static str,
     key: String,
@@ -26,10 +27,10 @@ fn field<'a>(v: &'a Value, key: &str) -> &'a str {
     v.str_at(&[key]).unwrap_or("")
 }
 
-fn collect(out: &mut Vec<Rule>, id: &str, kind: &str, decl: &Value) {
+fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value) {
     let list = |key| decl.get(key).map(Value::list).unwrap_or_default();
     let mut add = |category, key: &str, title: String, row: &Value, checks| {
-        out.push(Rule { source: id.into(), category, key: key.into(), title, row: row.clone(), checks });
+        out.push(Rule { origin: origin.into(), source: id.into(), category, key: key.into(), title, row: row.clone(), checks });
     };
     let conditions = list("conditions");
     let mut referenced = vec![false; conditions.len()];
@@ -119,8 +120,10 @@ impl Rule {
         }
         write!(
             html,
-            "<p>Source {} · <a href=\"/rules?source={}\">All rules here</a></p>",
-            link(&self.source),
+            "<p>Source {} · <a href=\"./rules?source={}\">All rules here</a></p>",
+            if self.origin.is_empty() { link(&self.source) } else {
+                format!(r#"<a href="/s/{}/artifact/{}"><code>{}</code></a>"#, self.origin, encode(&self.source), esc(&self.source))
+            },
             encode(&self.source)
         )
         .unwrap();
@@ -169,7 +172,7 @@ fn fields(html: &mut String, row: &Value) {
     html.push_str("</dl>");
 }
 
-fn encode(text: &str) -> String {
+pub(super) fn encode(text: &str) -> String {
     let mut out = String::new();
     for b in text.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
@@ -201,84 +204,99 @@ type Counts<'a> = BTreeMap<&'static str, BTreeMap<&'a str, usize>>;
 impl Page<'_> {
     pub(super) fn rules(&mut self, query: &str, patterns: bool) -> Result<(String, String), String> {
         let mut rules = Vec::new();
+        self.collect_rules(&mut rules, None)?;
+        Ok(render(rules, query, patterns))
+    }
+
+    pub(super) fn collect_rules(&mut self, rules: &mut Vec<Rule>,
+        mut family: Option<(&BTreeMap<String, String>, &mut BTreeSet<String>)>) -> Result<(), String> {
         for kind in KINDS {
             for id in self.identities(kind)? {
+                if let Some((inventory, seen)) = &mut family {
+                    let digest = inventory.get(&id).ok_or_else(|| format!("Missing artifact {id}"))?;
+                    if !seen.insert(digest.clone()) { continue; }
+                }
                 let artifact = self.artifact_read(&id)?;
                 let decl = artifact.get("declaration").ok_or_else(|| format!("Missing declaration for {id}"))?;
-                collect(&mut rules, &id, kind, decl);
+                let origin = if family.is_some() { self.snap.identity.as_str() } else { "" };
+                collect(rules, origin, &id, kind, decl);
             }
         }
-        rules.sort_by_key(|r| (r.facet("scope") == "platform", r.category));
-        let filters: Filters = FACETS
-            .into_iter()
-            .chain(["q"])
-            .map(|key| {
-                let value = query
-                    .split('&')
-                    .filter_map(|p| p.split_once('='))
-                    .find(|(k, _)| *k == key)
-                    .map(|(_, v)| decode(v))
-                    .unwrap_or_default();
-                (key, value)
-            })
-            .collect();
-        let lower = filters["q"].to_lowercase();
-        let terms: Vec<_> = lower.split_whitespace().collect();
-        let mut counts: Counts = FACETS.iter().map(|&key| (key, BTreeMap::new())).collect();
-        let mut totals = Counts::new();
-        let mut selected = vec![];
-        for rule in &rules {
-            for key in ["category", "source"] {
-                *totals.entry(key).or_default().entry(rule.facet(key)).or_default() += 1;
-            }
-            if !rule.matches(&terms) {
-                continue;
-            }
-            // Each facet shows what would match if only that selection changed.
-            let matches = |k: &str| filters[k].is_empty() || filters[k] == rule.facet(k);
-            for key in FACETS {
-                if FACETS.iter().all(|&k| k == key || matches(k)) {
-                    *counts.get_mut(key).unwrap().entry(rule.facet(key)).or_default() += 1;
-                }
-            }
-            if FACETS.iter().all(|k| matches(k)) {
-                selected.push(rule);
-            }
-        }
-        let (title, path, other, target) = if patterns {
-            ("Patterns", "/patterns", "Browse rules", "/rules")
-        } else {
-            ("Rules", "/rules", "Compare patterns", "/patterns")
-        };
-        let mut html = format!(
-            r#"<div class=rules><div class=report><span><b>{}</b> of {} entries · <b>{}</b> of {} rule sources</span>
-            <a href="{}">{other} →</a></div>"#,
-            selected.len(),
-            rules.len(),
-            selected.iter().map(|r| &r.source).collect::<BTreeSet<_>>().len(),
-            totals.get("source").map_or(0, BTreeMap::len),
-            url(target, &filters, "q", &filters["q"])
-        );
-        controls(&mut html, path, &filters, &counts, &totals);
-        html.push_str("<section class=results>");
-        if selected.is_empty() {
-            write!(html, r#"<div class=empty><h2>No matching rules</h2><a href="{path}">Clear all filters</a></div>"#)
-                .unwrap();
-        } else if patterns {
-            compare(&mut html, &selected);
-        } else {
-            let mut last = "";
-            for rule in &selected {
-                if last != rule.category {
-                    last = rule.category;
-                    write!(html, "<h2>{last} <span>{} of {}</span></h2>", counts["category"][last], totals["category"][last]).unwrap();
-                }
-                rule.card(&mut html, selected.len() == 1);
-            }
-        }
-        html.push_str("</section></div></div>");
-        Ok((title.into(), html))
+        Ok(())
     }
+}
+
+pub(super) fn render(mut rules: Vec<Rule>, query: &str, patterns: bool) -> (String, String) {
+    rules.sort_by_key(|r| (r.facet("scope") == "platform", r.category));
+    let filters: Filters = FACETS
+        .into_iter()
+        .chain(["q"])
+        .map(|key| {
+            let value = query
+                .split('&')
+                .filter_map(|p| p.split_once('='))
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| decode(v))
+                .unwrap_or_default();
+            (key, value)
+        })
+        .collect();
+    let lower = filters["q"].to_lowercase();
+    let terms: Vec<_> = lower.split_whitespace().collect();
+    let mut counts: Counts = FACETS.iter().map(|&key| (key, BTreeMap::new())).collect();
+    let mut totals = Counts::new();
+    let mut selected = vec![];
+    for rule in &rules {
+        for key in ["category", "source"] {
+            *totals.entry(key).or_default().entry(rule.facet(key)).or_default() += 1;
+        }
+        if !rule.matches(&terms) {
+            continue;
+        }
+        // Each facet shows what would match if only that selection changed.
+        let matches = |k: &str| filters[k].is_empty() || filters[k] == rule.facet(k);
+        for key in FACETS {
+            if FACETS.iter().all(|&k| k == key || matches(k)) {
+                *counts.get_mut(key).unwrap().entry(rule.facet(key)).or_default() += 1;
+            }
+        }
+        if FACETS.iter().all(|k| matches(k)) {
+            selected.push(rule);
+        }
+    }
+    let (title, path, other, target) = if patterns {
+        ("Patterns", "./patterns", "Browse rules", "./rules")
+    } else {
+        ("Rules", "./rules", "Compare patterns", "./patterns")
+    };
+    let mut html = format!(
+        r#"<div class=rules><div class=report><span><b>{}</b> of {} entries · <b>{}</b> of {} rule sources</span>
+        <a href="{}">{other} →</a></div>"#,
+        selected.len(),
+        rules.len(),
+        selected.iter().map(|r| &r.source).collect::<BTreeSet<_>>().len(),
+        totals.get("source").map_or(0, BTreeMap::len),
+        url(target, &filters, "q", &filters["q"])
+    );
+    controls(&mut html, path, &filters, &counts, &totals);
+    html.push_str("<section class=results>");
+    if selected.is_empty() {
+        write!(html, r#"<div class=empty><h2>No matching rules</h2><a href="{path}">Clear all filters</a></div>"#)
+            .unwrap();
+    } else if patterns {
+        compare(&mut html, &selected);
+    } else {
+        let mut last = "";
+        for rule in &selected {
+            if last != rule.category {
+                last = rule.category;
+                write!(html, "<h2>{last} <span>{} of {}</span></h2>", counts["category"][last], totals["category"][last]).unwrap();
+            }
+            rule.card(&mut html, selected.len() == 1);
+        }
+    }
+    html.push_str("</section></div></div>");
+    (title.into(), html)
 }
 
 fn controls(html: &mut String, path: &str, filters: &Filters, counts: &Counts, totals: &Counts) {

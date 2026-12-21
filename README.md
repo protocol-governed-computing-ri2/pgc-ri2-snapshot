@@ -36,7 +36,7 @@ cargo test
 
 ```sh
 I=target/release/inspect
-S=../snapshots/<identity>
+S=../snapshots/local_unsigned.0/genesis/releases/0/binding
 A="--evidence ../evidence --token ../data/platform/operator.token"
 $I $S $A --reads
 $I $S $A platform::PBRO_ARTIFACTS_BY_KIND kind=authority
@@ -80,6 +80,37 @@ authenticated page directly. Otherwise open the full URL, including the private
 `?token=…` query. The browser then sends the operator cookie on subsequent
 requests. If the page reports an unidentified reader, reopen that URL and
 allow cookies on `127.0.0.1`. The operator is identified by the token alone.
+
+### Snapshot explorer
+
+Open the store from this repository to browse multiple releases in one server.
+
+```sh
+target/release/inspect ../snapshots --evidence ../evidence --token ../data/platform/operator.token --serve --open
+```
+
+The explorer loads `names.json` at startup. It checks each seal independently,
+including its accepted name and identity, token ownership and operator standing.
+The terminal lists skipped seals. Restart after rebuilding the store. Separate
+tabs keep their selections by digest. Passing one seal directory still restricts
+the server to that seal.
+
+- **Latest** marks the highest visible release number. A part name identifies
+  what was sealed. **Parts held by this seal** shows the full composition.
+- **Family rules** and **Family patterns** combine a federation manifest with
+  its exact member seals. If a pin is unavailable or disagrees with the named
+  release, the combined view stops. Shared artifact versions count once by
+  digest. Source links open the contributing seal. Append `?json` to see
+  each seal's declared answers.
+- **Compare seals** compares artifact leaves by identity and digest. Follow
+  either digest to inspect that version. Counts exclude projections and WASM
+  implementations. A change to an artifact's envelope also changes its digest.
+
+Inspection reads sealed data and writes read evidence. The runtime separately
+checks completeness and activation before executing requests. The federation
+manifest selects the domain snapshots that one server runs together.
+
+### Inside one seal
 
 The header identifies the open release, its platform, the reader and the
 snapshot digest. A genesis shows platform rules. Open a domain release for

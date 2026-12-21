@@ -30,7 +30,7 @@ const USAGE: &str = "usage: inspect <snapshot-dir> --evidence <dir> [--token <fi
        inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --reads
        inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --show <leaf-name>
        inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --view <leaf-name>
-       inspect <snapshot-dir> --evidence <dir> --token <file> --serve [--port <n>] [--open]
+       inspect <snapshot-dir|store-dir> --evidence <dir> --token <file> --serve [--port <n>] [--open]
        inspect --new-token <file>
        inspect --release <package> [--trace <identity>... | --view <identity>...]";
 
@@ -113,11 +113,31 @@ fn run(a: &[&str]) -> i32 {
     let Some(evidence) = shown.evidence.map(Path::new) else {
         return refuse("every read leaves a record: give --evidence <dir>");
     };
+    if let ["--serve", options @ ..] = rest {
+        let args = options.strip_suffix(&["--open"]).unwrap_or(options);
+        let port = match args {
+            [] => 7878,
+            ["--port", p] => match p.parse() {
+                Ok(port) => port,
+                Err(_) => return refuse(&format!("{p} is not a port")),
+            },
+            _ => return refuse(USAGE),
+        };
+        let open = args.len() != options.len();
+        if dir.join(pgc_ri2_snapshot_format::names::INDEX).is_file() {
+            let Some(file) = shown.token else { return refuse("the snapshot explorer needs --token <file>"); };
+            return web::serve_store(dir, Path::new(file), port, evidence, open);
+        }
+        return match Snapshot::open(dir, Some(evidence)) {
+            Ok(snap) => web::serve(&snap, port, identify(&snap, dir, &shown).1, evidence, open),
+            Err(why) => refuse(&format!("snapshot {}: {why}", dir.display())),
+        };
+    }
     let snap = match Snapshot::open(dir, Some(evidence)) {
         Ok(s) => s,
         Err(why) => return refuse(&format!("snapshot {}: {why}", dir.display())),
     };
-    let (principal, token, note) = identify(&snap, dir, &shown);
+    let (principal, _, note) = identify(&snap, dir, &shown);
     let refuse_read = |why: String| refuse(&match &note {
         Some(n) => format!("{why} ({n})"),
         None => why,
@@ -149,18 +169,6 @@ fn run(a: &[&str]) -> i32 {
             }
             Err(why) => refuse_read(why),
         },
-        ["--serve", options @ ..] => {
-            let args = options.strip_suffix(&["--open"]).unwrap_or(options);
-            let port = match args {
-                [] => 7878,
-                ["--port", p] => match p.parse() {
-                    Ok(port) => port,
-                    Err(_) => return refuse(&format!("{p} is not a port")),
-                },
-                _ => return refuse(USAGE),
-            };
-            web::serve(&snap, port, token, evidence, args.len() != options.len())
-        }
         [read, inputs @ ..] if !read.starts_with("--") => {
             let mut parsed = Inputs::new();
             for i in inputs {
