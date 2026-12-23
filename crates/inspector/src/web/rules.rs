@@ -6,7 +6,7 @@ use std::fmt::Write;
 
 pub(super) const KINDS: [&str; 6] = [
     "domain_constitution",
-    "transport_ingress",
+    "domain_security_binding",
     "workflow",
     "federation_manifest",
     "platform_constitution",
@@ -54,10 +54,14 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
             add(group, &format!("Condition {}", i + 1), title.into(), c, vec![]);
         }
     }
-    for path in list("paths") {
-        if let Some(auth) = path.at(&["command", "authorization"]) {
-            let op = path.str_at(&["command", "operation_identity"]).unwrap_or("");
-            add("Authorizations", op, field(auth, "when").into(), auth, vec![]);
+    // a security binding's grants: the command grant's authorization, and each other trigger
+    // with the reason the owner grants it
+    for g in list("grants") {
+        let name = format!("{}#{}", id, field(g, "grant"));
+        if let Some(auth) = g.at(&["command", "authorization"]) {
+            add("Authorizations", &name, field(auth, "when").into(), auth, vec![]);
+        } else {
+            add("Grants", &name, field(g, "reason").into(), g, vec![]);
         }
     }
     let op = decl.str_at(&["intent", "operation"]).unwrap_or("");
@@ -143,7 +147,7 @@ fn fields(html: &mut String, row: &Value) {
         ("evidence", "Evidence"),
         ("reason", "Reason"),
         ("proof", "Proof"),
-        ("authorizes", "Authorizes"),
+        ("grant", "Grant"),
         ("on", "Trigger"),
         ("record_type", "Record type"),
         ("guard", "Guard"),
