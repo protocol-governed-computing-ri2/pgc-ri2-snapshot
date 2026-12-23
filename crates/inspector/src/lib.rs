@@ -25,9 +25,14 @@ pub type Inputs = BTreeMap<String, String>;
 
 /// A sealed snapshot that passed acceptance checks 1 to 5, held in memory for reading.
 pub struct Snapshot {
+    /// Release name from the accepted root, for the inspector header.
+    pub name: String,
     pub identity: String,
     pub claimed: String,
     pub leaves: usize,
+    /// Parts actually present, including parts inherited from the baseline.
+    pub parts: Vec<(String, String)>,
+    artifact_digests: BTreeMap<String, String>,
     artifacts: BTreeMap<String, Value>,
     order: Vec<String>,
     projections: BTreeMap<String, Value>,
@@ -138,8 +143,30 @@ impl Snapshot {
             let v = from_canonical(&leaf.bytes).map_err(|r| format!("projection {name}: {}", r.0))?;
             projections.insert(name.clone(), v);
         }
-        Ok(Snapshot { identity: c.identity, claimed: c.claimed, leaves: c.leaves, artifacts, order, projections, evidence: evidence.map(Path::to_path_buf) })
+        let name = c.root.str_at(&["name"]).unwrap_or_default().to_string();
+        let artifact_digests = accept::listed(&c.root)?.iter()
+            .filter(|leaf| leaf.str_at(&["type"]) == Some("artifact"))
+            .map(|leaf| Ok((leaf.str_at(&["name"]).ok_or("missing artifact name")?.to_owned(),
+                            leaf.str_at(&["digest"]).ok_or("missing artifact digest")?.to_owned())))
+            .collect::<Result<_, String>>()?;
+        let parts = accept::parts_of(&c.root);
+        Ok(Snapshot { name, parts, artifact_digests, identity: c.identity, claimed: c.claimed, leaves: c.leaves, artifacts, order, projections, evidence: evidence.map(Path::to_path_buf) })
     }
+
+    /// Classify the constituents of a declared snapshot-self answer using accepted leaf metadata.
+    pub fn artifact_versions(&self, answer: &Value) -> Result<&BTreeMap<String, String>, String> {
+        let digests: BTreeSet<_> = answer.get("constituents").ok_or("Missing constituents")?.strs().into_iter().collect();
+        if answer.str_at(&["snapshot"]) != Some(&self.identity) || !self.artifact_digests.values().all(|d| digests.contains(d.as_str())) {
+            return Err("Snapshot constituents disagree with the accepted root".into());
+        }
+        Ok(&self.artifact_digests)
+    }
+
+    /// Artifact leaves in the accepted root, in contrast to all leaves.
+    pub fn artifact_count(&self) -> usize { self.order.len() }
+
+    /// Includes the store index itself.
+    pub fn projection_count(&self) -> usize { self.projections.len() }
 
     /// Every read the snapshot declares, by identity, with its declaration.
     pub fn reads(&self) -> Vec<(&str, &Value)> {
