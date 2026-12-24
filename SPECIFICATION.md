@@ -89,9 +89,8 @@ and for inspection, and appears in no projection (SU-7):
 
 - **`identity_index`**: one mapping per admitted artifact, `{identity, kind, canonical_form_digest}`,
   sorted by identity.
-- **`kind_index`**: one mapping per kind the vocabulary lists, `{kind, code, lane, part, contract,
-  identities}`, sorted by kind. A kind names its lane or its binding part, and leaves the other
-  empty. `contract` is the registry's entry, which may be `pending`.
+- **`kind_index`**: one mapping per kind the vocabulary lists, `{kind, code, lane, contract,
+  identities}`, sorted by kind. `contract` is the registry's entry, which may be `pending`.
   `identities` lists the admitted artifacts of that kind, sorted.
 - **`store_index`**: one mapping per leaf digest, `{digest, size, leaf_type}`, sorted by digest. It
   lists every other leaf, and never itself.
@@ -124,7 +123,7 @@ entries sorted by type, then name.
 
 **Each leaf sits in one part of one member** (D41). The member is the namespace of the leaf's name,
 such as `platform` or `address_book`. An artifact sits in its kind's part: the part of the lane the
-kind vocabulary names, `policy` or `behavior`, or the binding part it names. A federation policy
+kind vocabulary names, `policy`, `behavior` or `binding`. A federation policy
 kind sits in the `manifest` part. A component sits in its member's `binding` part. A part with no
 leaves is left out.
 
