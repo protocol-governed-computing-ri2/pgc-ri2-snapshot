@@ -21,6 +21,7 @@ use pgc_ri2_snapshot_inspector::access::{same_token, UNIDENTIFIED};
 use pgc_ri2_snapshot_inspector::{canonical_text, map, pretty, Inputs, Snapshot};
 
 mod rules;
+mod kind_index;
 mod explorer;
 
 type Response = (&'static str, &'static str, String);
@@ -247,6 +248,7 @@ fn route(snap: &Snapshot, target: &str, principal: &str, evidence: &Path, scoped
     let built = match path.as_str() {
         "/" => page.overview(),
         "/kinds" => page.kinds(),
+        "/kind-index" => page.kind_index(query),
         "/operations" => page.operations(),
         "/rules" | "/patterns" => page.rules(query, path == "/patterns"),
         "/profile" => page.profile(),
@@ -268,7 +270,7 @@ fn route(snap: &Snapshot, target: &str, principal: &str, evidence: &Path, scoped
     }
 }
 
-/// A kind's group: its lane, or its binding part when it belongs to no lane (D41).
+/// D152 uses lanes. Older seals can declare a binding part instead (D41).
 fn group(e: &Value) -> Option<&str> {
     e.str_at(&["lane"]).or_else(|| e.str_at(&["part"]))
 }
@@ -344,7 +346,7 @@ fn layout(title: &str, body: &str, page: Option<(&str, &Snapshot, &str, bool)>) 
             nav.push_str(&format!(r#"<a href="/family/{}/rules">Family rules</a>"#, snap.identity));
         }
     }
-    for (path, label) in [("/", "Snapshot"), ("/kinds", "Kinds map"), ("/operations", "Atoms"),
+    for (path, label) in [("/", "Snapshot"), ("/kinds", "Kinds map"), ("/kind-index", "Kind index"), ("/operations", "Atoms"),
                           ("/rules", "Rules"), ("/patterns", "Patterns"), ("/profile", "Profile"), ("/members", "Members")] {
         let current = if page.is_some_and(|(p, _, _, _)| p == path) { " aria-current=page" } else { "" };
         nav.push_str(&format!(r#"<a href=".{path}"{current}>{label}</a>"#));
@@ -570,7 +572,7 @@ impl Page<'_> {
             y += rows_h[ci];
         }
         svg.push_str("</svg>");
-        let mut body = format!("<p class=muted>Each box counts artifacts of one kind across the {} artifacts in this snapshot. Columns show lanes and rows show categories.</p>{svg}", self.snap.artifact_count());
+        let mut body = format!("<p class=muted>Each box counts artifacts of one kind across the {} artifacts in this snapshot. Columns show lanes or binding parts and rows show categories. <a href='./kind-index'>Browse the Kind Code Index</a></p>{svg}", self.snap.artifact_count());
         body.push_str("<h2>What each category may refer to</h2><table><tr><th>Category</th><th>May refer to</th><th>Authority</th><th>Runs</th></tr>");
         for c in &categories {
             body.push_str(&format!(

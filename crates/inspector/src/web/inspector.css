@@ -126,3 +126,12 @@ small{color:var(--warn);background:var(--sand);border-radius:5px;font-size:12px;
 .pins{margin:0 0 22px}
 .filters.compare{grid-template-columns:1fr 1fr auto}
 @media(max-width:850px){.filters.compare{grid-template-columns:minmax(0,1fr)}}
+
+.kind-index{width:100%}
+.kind-index td{overflow-wrap:anywhere}
+.kind-index summary{color:var(--accent);white-space:nowrap;list-style:none}
+.kind-index summary::before{content:"+ ";font-family:monospace}
+.kind-index details[open] summary::before{content:"− "}
+.kind-index details a{display:block;margin-top:4px}
+.kind-index details+details{margin-top:6px}
+@media(min-width:1100px){.filters.kind-controls{grid-template-columns:1.4fr 1.4fr repeat(4,1fr) auto}}
