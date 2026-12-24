@@ -249,7 +249,7 @@ fn route(snap: &Snapshot, target: &str, principal: &str, evidence: &Path, scoped
         "/" => page.overview(),
         "/kinds" => page.kinds(),
         "/kind-index" => page.kind_index(query),
-        "/operations" => page.operations(),
+        "/operations" => page.operations("."),
         "/rules" | "/patterns" => page.rules(query, path == "/patterns"),
         "/profile" => page.profile(),
         "/members" => page.members(scoped),
@@ -341,7 +341,7 @@ fn layout(title: &str, body: &str, page: Option<(&str, &Snapshot, &str, bool)>) 
     let mut base = "/".to_owned();
     if let Some((_, snap, _, true)) = page {
         base = format!("/s/{}/", snap.identity);
-        nav.push_str(r#"<a href="/">Explorer</a>"#);
+        nav.push_str(r#"<a href="/">All Systems</a><a href="/seals">Explorer</a>"#);
         if snap.name.ends_with(":manifest") {
             nav.push_str(&format!(r#"<a href="/family/{}/rules">Family rules</a>"#, snap.identity));
         }
@@ -405,7 +405,7 @@ impl Page<'_> {
 
     /// One table per system: a row per workflow, a column per kind, each cell the artifacts the
     /// workflow reaches by reference, and a dash where the ledger decided there are none.
-    fn operations(&mut self) -> Result<(String, String), String> {
+    fn operations(&mut self, base: &str) -> Result<(String, String), String> {
         let mut systems: Vec<String> = Vec::new();
         for wf in self.identities("workflow")? {
             let ns = wf.split_once("::").map(|(n, _)| n.to_string()).unwrap_or_default();
@@ -413,7 +413,7 @@ impl Page<'_> {
                 systems.push(ns);
             }
         }
-        let short = |id: &str| format!("<a href=\"./artifact/{0}\"><code>{1}</code></a>", esc(id), esc(id.split_once("::").map(|(_, n)| n).unwrap_or(id)));
+        let short = |id: &str| format!("<a href=\"{base}/artifact/{0}\"><code>{1}</code></a>", esc(id), esc(id.split_once("::").map(|(_, n)| n).unwrap_or(id)));
         let cell = |v: Option<&Value>| {
             let ids = v.map(|l| l.strs()).unwrap_or_default();
             if ids.is_empty() { "<span class=muted>—</span>".to_string() } else { ids.iter().map(|i| short(i)).collect::<Vec<_>>().join("<br>") }

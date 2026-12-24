@@ -7,7 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
 
-const HOME: &str = r#"<a href="/">Explorer</a>"#;
+mod systems;
+
+const HOME: &str = r#"<a href="/">All Systems</a><a href="/seals">Explorer</a>"#;
 
 pub(super) struct Store {
     seals: BTreeMap<String, Seal>,
@@ -139,8 +141,10 @@ impl Store {
                 document("Unavailable", "No such page or available seal.", HOME, "", "/"),
             )
         };
-        let result = if path == "/" {
+        let result = if path == "/seals" || (path == "/" && query.split('&').any(|q|q.starts_with("from=")||q.starts_with("to="))) {
             self.index(query, evidence, &mut trace)
+        } else if path == "/" || path.starts_with("/all/") {
+            self.systems(path,query,evidence,&mut trace)
         } else if let Some((id, rest)) = target.strip_prefix("/s/").and_then(|p| p.split_once('/')) {
             let Some(seal) = self.seals.get(id) else {
                 return missing();
@@ -214,7 +218,7 @@ impl Store {
         }
         let mut body = format!(
             r#"<div class=report><span><b>{}</b> of {} indexed seals · <b>{}</b> distinct artifact versions</span>
-            <a href="/#compare">Compare seals ↓</a></div>
+            <a href="/seals#compare">Compare seals ↓</a></div>
             <p class=muted>Open a seal to inspect it. Family rules follow the exact releases named by a manifest. Shared artifacts count once per digest.</p>"#,
             self.seals.len(),
             self.indexed,
@@ -255,7 +259,7 @@ impl Store {
             body.push_str("</section>");
         }
         body.push_str(r#"</div><p class=muted>Counts show artifact leaves out of all leaves in each seal. Latest means the highest visible release number.</p>
-            <h2 id=compare>Compare seals</h2><form class="filters compare" method=get action="/#compare">"#);
+            <h2 id=compare>Compare seals</h2><form class="filters compare" method=get action="/seals#compare">"#);
         for (key, label) in [("from", "From"), ("to", "To")] {
             write!(
                 body,

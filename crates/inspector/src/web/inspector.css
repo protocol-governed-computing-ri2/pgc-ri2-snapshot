@@ -135,3 +135,4 @@ small{color:var(--warn);background:var(--sand);border-radius:5px;font-size:12px;
 .kind-index details a{display:block;margin-top:4px}
 .kind-index details+details{margin-top:6px}
 @media(min-width:1100px){.filters.kind-controls{grid-template-columns:1.4fr 1.4fr repeat(4,1fr) auto}}
+.matrix-scroll{overflow-x:auto}.matrix-scroll .chip{white-space:nowrap;margin-bottom:5px}.matrix-scroll table{width:100%}

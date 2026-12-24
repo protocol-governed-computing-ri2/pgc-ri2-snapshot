@@ -25,6 +25,7 @@ pub type Inputs = BTreeMap<String, String>;
 
 /// A sealed snapshot that passed acceptance checks 1 to 5, held in memory for reading.
 pub struct Snapshot {
+    pub complete: bool,
     /// Release name from the accepted root, for the inspector header.
     pub name: String,
     pub identity: String,
@@ -150,7 +151,7 @@ impl Snapshot {
                             leaf.str_at(&["digest"]).ok_or("missing artifact digest")?.to_owned())))
             .collect::<Result<_, String>>()?;
         let parts = accept::parts_of(&c.root);
-        Ok(Snapshot { name, parts, artifact_digests, identity: c.identity, claimed: c.claimed, leaves: c.leaves, artifacts, order, projections, evidence: evidence.map(Path::to_path_buf) })
+        Ok(Snapshot { complete: accept::complete(&c.root), name, parts, artifact_digests, identity: c.identity, claimed: c.claimed, leaves: c.leaves, artifacts, order, projections, evidence: evidence.map(Path::to_path_buf) })
     }
 
     /// Classify the constituents of a declared snapshot-self answer using accepted leaf metadata.
