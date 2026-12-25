@@ -7,7 +7,7 @@
 //! snapshot only after acceptance checks 1 to 5 pass.
 //!
 //! **Every read is determined, and leaves a record in the evidence folder** (`access.rs`). The
-//! snapshot's platform actors say how the inspector identifies a reader. `--token` names the token
+//! snapshot's readers say how the inspector identifies a reader. `--token` names the token
 //! file that identifies the actor declared with `operator_token`. `--as` names an actor declared
 //! with `declared_name`. A reader that shows neither is unidentified. The profile's readers decide
 //! which actors may read. `inspect --new-token <file>` writes a new token.
@@ -193,7 +193,7 @@ fn run(a: &[&str]) -> i32 {
 }
 
 /// The reader's principal, the operator token when the reader showed a valid one, and a note on
-/// why a reader that showed something stays unidentified. The declared platform actors decide what
+/// why a reader that showed something stays unidentified. The declared readers decide what
 /// counts: the token identifies the actor declared with `operator_token`, and `--as` names an actor
 /// declared with `declared_name`.
 fn identify(snap: &Snapshot, dir: &Path, shown: &Shown) -> (String, Option<String>, Option<String>) {
@@ -206,7 +206,7 @@ fn identify(snap: &Snapshot, dir: &Path, shown: &Shown) -> (String, Option<Strin
     if let Some(name) = shown.claimed_name {
         return match snap.named_actor(name) {
             Some(actor) => (actor, None, None),
-            None => (UNIDENTIFIED.into(), None, Some(format!("no platform actor {name} is identified by the name a reader gives, so --as {name} counts for nothing"))),
+            None => (UNIDENTIFIED.into(), None, Some(format!("no reader {name} is identified by the name a reader gives, so --as {name} counts for nothing"))),
         };
     }
     (UNIDENTIFIED.into(), None, Some("no --token was given".into()))

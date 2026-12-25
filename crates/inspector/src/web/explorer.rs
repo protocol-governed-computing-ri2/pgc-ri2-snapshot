@@ -1,6 +1,6 @@
 //! A store is a directory of independent seals. Only the names index supplies paths.
 //! URLs select already accepted identities, so different tabs never share a selection.
-use super::{Page, Response, canonical_text, document, esc, map, route, rules};
+use super::{Page, Response, authored, canonical_text, document, esc, map, route, rules};
 use pgc_ri2_snapshot_format::{PARTS, Value, names};
 use pgc_ri2_snapshot_inspector::{Inputs, Snapshot, access};
 use std::collections::{BTreeMap, BTreeSet};
@@ -78,7 +78,7 @@ impl Page<'_> {
     // Only reveal artifact names that the seal's declared kind reads return.
     fn check_names(&mut self, inventory: &BTreeMap<String, String>) -> Result<(), String> {
         let mut names = BTreeSet::new();
-        for entry in self.vocabulary()?.get("vocabulary").ok_or("Missing vocabulary")?.list() {
+        for entry in self.vocabulary()?.get("vocabulary").ok_or("Missing vocabulary")?.list().iter().filter(|e| authored(e)) {
             names.extend(self.identities(entry.str_at(&["kind"]).ok_or("Missing kind")?)?);
         }
         if !inventory.keys().all(|name| names.contains(name)) {
@@ -295,9 +295,9 @@ impl Store {
         trace: &mut Option<Vec<Value>>,
     ) -> Result<String, String> {
         let mut page = manifest.page(evidence);
-        let ids = page.identities("federation_manifest")?;
+        let ids = page.identities("manifest")?;
         let [id] = ids.as_slice() else {
-            return Err("Expected one federation manifest".into());
+            return Err("Expected one manifest".into());
         };
         let declaration = page.artifact_read(id)?;
         let members = declaration

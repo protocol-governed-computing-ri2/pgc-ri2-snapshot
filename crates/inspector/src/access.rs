@@ -1,6 +1,6 @@
 //! Who may read, and the record of each read (SM-13, AI-18, `5b` §11).
 //!
-//! The snapshot declares who may read. Each `platform_actor` artifact declares one principal and how
+//! The snapshot declares who may read. Each `reader` artifact declares one principal and how
 //! the inspector identifies it. The claimed profile's `read_surface.readers` names the actors that
 //! hold standing. Reaching the inspector gives no standing: a reader on the same host is still
 //! unidentified until it shows what an actor's `identified_by` asks for.
@@ -75,9 +75,9 @@ impl Snapshot {
         self.artifacts.get(&self.claimed).and_then(|p| p.at(&["declaration", "read_surface"]))
     }
 
-    /// Every declared platform actor, as (identity, actor word, identified_by).
+    /// Every declared reader, as (identity, actor word, identified_by).
     pub fn actors(&self) -> Vec<(&str, &str, &str)> {
-        self.artifacts.iter().filter(|(_, a)| a.str_at(&["envelope", "kind"]) == Some("platform_actor"))
+        self.artifacts.iter().filter(|(_, a)| a.str_at(&["envelope", "kind"]) == Some("reader"))
             .map(|(id, a)| (id.as_str(), a.str_at(&["declaration", "actor"]).unwrap_or(""), a.str_at(&["declaration", "identified_by"]).unwrap_or("")))
             .collect()
     }
@@ -86,8 +86,8 @@ impl Snapshot {
     pub fn token_holder(&self) -> Result<String, String> {
         match self.actors().iter().filter(|(_, _, by)| *by == "operator_token").map(|(id, _, _)| *id).collect::<Vec<_>>()[..] {
             [id] => Ok(id.to_string()),
-            [] => Err("no platform actor is identified by the operator token".into()),
-            _ => Err("more than one platform actor is identified by the operator token".into()),
+            [] => Err("no reader is identified by the operator token".into()),
+            _ => Err("more than one reader is identified by the operator token".into()),
         }
     }
 

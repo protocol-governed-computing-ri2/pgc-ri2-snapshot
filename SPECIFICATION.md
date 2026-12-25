@@ -8,7 +8,7 @@ and acceptance. A checker written in any language can reproduce each one from th
 ## 1. The canonical form
 
 The canonical form is the one byte form of a value. Every digest in RI-2 is computed over it, so the
-same meaning always gives the same digest. `platform::PPPJ_CANONICAL_FORM` governs it.
+same meaning always gives the same digest. `platform::PPDV_CANONICAL_FORM` governs it.
 
 ### 1.1 Values
 
@@ -75,8 +75,8 @@ lists its leaves. The projections cover the whole snapshot, so the root lists th
 | `projection` | The projection's name, such as `identity_index` | The canonical form of the projection |
 | `component` | The component's identity | The component's bytes, as built |
 
-**Each component the snapshot binds is a component leaf.** An execution runtime binding (`PERB` or
-`DERB`) names a capability and its component's digest, and the leaf takes the capability's identity. Construction reads
+**Each component the snapshot binds is a component leaf.** A realization binding (`PERB` or `DERB`)
+names a capability and its component's digest, and the leaf takes the capability's identity. Construction reads
 each component from the component store it is given, by digest, and refuses to seal one whose bytes
 differ. A component leaf and an artifact leaf may share a name; the root keeps them apart by type.
 
@@ -89,16 +89,16 @@ and for inspection, and appears in no projection (SU-7):
 
 - **`identity_index`**: one mapping per admitted artifact, `{identity, kind, canonical_form_digest}`,
   sorted by identity.
-- **`kind_index`**: one mapping per kind the vocabulary lists, `{kind, code, lane, contract,
-  identities}`, sorted by kind. `contract` is the registry's entry, which may be `pending`.
-  `identities` lists the admitted artifacts of that kind, sorted.
+- **`kind_index`**: one mapping per kind that people author, `{kind, code, road, track, definition,
+  identities}`, sorted by kind. `definition` is the registry's entry. `identities` lists the admitted
+  artifacts of that kind, sorted. Runs produce the kinds at level 0, so the index leaves them out.
 - **`store_index`**: one mapping per leaf digest, `{digest, size, leaf_type}`, sorted by digest. It
   lists every other leaf, and never itself.
 - **`addresses`**: one mapping per address, `{address, name, range}`, sorted by address. Each
   identity in force takes an address from 1, in sorted order, in the range `identity`. Each word
   the execution plan uses takes an address from 100001, in sorted order, in the range `word`.
 - **`execution_plan`**: a mapping `{debug_log, operations, workflows}`, every name written as its
-  address and `0` for none (`platform::PPPJ_EXECUTION_PLAN` gives its fields). `debug_log` names
+  address and `0` for none (`platform::PPDV_EXECUTION_PLAN` gives its fields). `debug_log` names
   the debug log in force and the lines it keeps. Each operation lists the actors its namespace
   declares. Component digests stay as written. The runtime checks the plan's structure before it runs
   anything, and refuses a plan that fails the check.
@@ -122,9 +122,9 @@ superseded artifact's entry holds `superseded_by`: the identity of its successor
 entries sorted by type, then name.
 
 **Each leaf sits in one part of one member** (D41). The member is the namespace of the leaf's name,
-such as `platform` or `address_book`. An artifact sits in its kind's part: the part of the lane the
-kind vocabulary names, `policy`, `behavior` or `binding`. A federation policy
-kind sits in the `manifest` part. A component sits in its member's `binding` part. A part with no
+such as `platform` or `address_book`. An artifact sits in its kind's part: the
+track the kind vocabulary names, `policy`, `behavior` or `binding`. A kind on the federation road
+sits in the `manifest` part. A component sits in its member's `binding` part. A part with no
 leaves is left out.
 
 **A part's digest is the digest of the canonical form of its list of leaf entries.** So a seal fixes

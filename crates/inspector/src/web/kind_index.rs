@@ -1,5 +1,6 @@
-//! Compare declared placement with instances visible in one or more seals.
-use super::{Page, Value, decode, esc, group, link};
+//! Compare each kind's lane with the instances visible in one or more seals. Runs produce the kinds
+//! that have no code, so this index leaves them out.
+use super::{Page, Value, authored, decode, esc, lane, link};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
@@ -12,9 +13,9 @@ struct Instance {
 struct Kind<'a> {
     code: &'a str,
     name: &'a str,
-    placement: String,
+    lane: String,
     category: &'a str,
-    contract: Option<&'a str>,
+    definition: Option<&'a str>,
     base: String,
     instances: BTreeMap<String, Vec<Instance>>,
 }
@@ -22,11 +23,6 @@ struct Kind<'a> {
 impl<'a> Kind<'a> {
     fn new(entry: &'a Value, registry: &'a [Value], ids: Vec<String>) -> Result<Self, String> {
         let name = entry.str_at(&["kind"]).ok_or("Missing kind")?;
-        let label = if entry.get("lane").is_some() {
-            "Lane"
-        } else {
-            "Part"
-        };
         let mut instances = BTreeMap::<String, Vec<Instance>>::new();
         for id in ids {
             let ns = id.split_once("::").map_or("Unqualified", |(ns, _)| ns);
@@ -40,17 +36,12 @@ impl<'a> Kind<'a> {
             name,
             base: ".".into(),
             code: entry.str_at(&["code"]).ok_or("Missing kind code")?,
-            placement: format!(
-                "{label} · {}",
-                group(entry)
-                    .ok_or("Missing lane or part")?
-                    .replace('_', " ")
-            ),
+            lane: lane(entry),
             category: entry.str_at(&["category"]).unwrap_or(""),
-            contract: registry
+            definition: registry
                 .iter()
                 .find(|r| r.str_at(&["kind"]) == Some(name))
-                .and_then(|r| r.str_at(&["contract"])),
+                .and_then(|r| r.str_at(&["definition"])),
             instances,
         })
     }
@@ -65,7 +56,7 @@ impl Page<'_> {
         let entries = vocab.get("vocabulary").ok_or("Missing vocabulary")?.list();
         let registry = vocab.get("registry").map(Value::list).unwrap_or_default();
         let mut rows = Vec::new();
-        for entry in entries {
+        for entry in entries.iter().filter(|e| authored(e)) {
             let ids = self.identities(entry.str_at(&["kind"]).ok_or("Missing kind")?)?;
             rows.push(Kind::new(entry, registry, ids)?);
         }
@@ -84,7 +75,7 @@ fn render(mut rows: Vec<Kind<'_>>, query: &str) -> String {
     };
     let q = param("q");
     let mut html = format!(
-        r#"<p>Open a code for its fields and contract in one source seal. Expand a namespace to inspect its artifacts in this selection. Sort by suffix to compare related codes across scopes.</p>
+        r#"<p>Open a code for its fields and definition in one source seal. Expand a namespace to inspect its artifacts in this selection. Sort by suffix to compare related codes across roads.</p>
  <form class="filters kind-controls" action="./kind-index" method="get"><label class="find">Code or kind<input type="search" name="q" placeholder="RB or binding" value="{}"></label>"#,
         esc(&q)
     );
@@ -114,9 +105,9 @@ fn render(mut rows: Vec<Kind<'_>>, query: &str) -> String {
             .collect()
     }
     let place = select(
-        "place",
-        "Lane or part",
-        choices(rows.iter().map(|r| r.placement.as_str())),
+        "lane",
+        "Lane",
+        choices(rows.iter().map(|r| r.lane.as_str())),
     );
     let cat = select(
         "category",
@@ -145,7 +136,7 @@ fn render(mut rows: Vec<Kind<'_>>, query: &str) -> String {
             r.instances.retain(|k, _| k == &ns);
         }
         (r.code.to_ascii_lowercase().contains(&term) || r.name.to_ascii_lowercase().contains(&term))
-            && (place.is_empty() || r.placement == place)
+            && (place.is_empty() || r.lane == place)
             && (cat.is_empty() || r.category == cat)
             && match usage.as_str() {
                 "Unused" => r.instances.is_empty(),
@@ -163,14 +154,14 @@ fn render(mut rows: Vec<Kind<'_>>, query: &str) -> String {
         .then(a.code.cmp(b.code))
     });
     write!(html,"<div class=report><strong>{} of {total} kinds · {} artifacts</strong><a href='./kind-index'>Reset filters</a><a href='./kinds'>Kinds map</a></div>",rows.len(),rows.iter().map(Kind::count).sum::<usize>()).unwrap();
-    html.push_str("<p class=muted>Placement comes from the vocabulary. Usage counts instances in the selected namespace or the whole selection. Choose Unused to find kinds with zero instances there.</p>");
+    html.push_str("<p class=muted>The lane, a road and its track, comes from the vocabulary. Usage counts instances in the selected namespace or the whole selection. Choose Unused to find kinds with zero instances there.</p>");
     if rows.is_empty() {
         html.push_str("<p>No kinds match these filters.</p>");
         return html;
     }
-    html.push_str("<table class=kind-index><thead><tr><th>Code</th><th>Kind</th><th>Declared placement</th><th>Category</th><th>Contract</th><th>Instances by namespace</th></tr></thead><tbody>");
+    html.push_str("<table class=kind-index><thead><tr><th>Code</th><th>Kind</th><th>Lane</th><th>Category</th><th>Definition</th><th>Instances by namespace</th></tr></thead><tbody>");
     for r in rows {
-        write!(html,r#"<tr><th scope="row"><a href="{}/kind/{}"><code>{}</code></a></th><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>"#,r.base,esc(r.name),esc(r.code),esc(r.name),esc(&r.placement),esc(r.category),r.contract.map(|id|link(id).replacen("./artifact/", &format!("{}/artifact/",r.base),1)).unwrap_or_else(||"—".into())).unwrap();
+        write!(html,r#"<tr><th scope="row"><a href="{}/kind/{}"><code>{}</code></a></th><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>"#,r.base,esc(r.name),esc(r.code),esc(r.name),esc(&r.lane),esc(r.category),r.definition.map(|id|link(id).replacen("./artifact/", &format!("{}/artifact/",r.base),1)).unwrap_or_else(||"—".into())).unwrap();
         if r.instances.is_empty() {
             html.push_str("<span class=muted>0</span>");
         }
@@ -213,50 +204,53 @@ mod tests {
         let s = |v: &str| Value::Str(v.into());
         let registry = [map(vec![
             ("kind", s("domain_binding_example")),
-            ("contract", s("platform::PPKC_EXAMPLE")),
+            ("definition", s("platform::PPKD_EXAMPLE")),
         ])];
-        let old = map(vec![
+        let domain = map(vec![
             ("kind", s("domain_binding_example")),
             ("code", s("DERB")),
-            ("part", s("domain_binding")),
+            ("road", s("domain")),
+            ("track", s("binding")),
             ("category", s("operational")),
         ]);
-        let new = map(vec![
+        let platform = map(vec![
             ("kind", s("platform_binding_example")),
             ("code", s("PERB")),
-            ("lane", s("platform_binding")),
+            ("road", s("platform")),
+            ("track", s("binding")),
         ]);
         let wf = map(vec![
-            ("kind", s("workflow")),
+            ("kind", s("atomic_workflow")),
             ("code", s("DBWF")),
-            ("lane", s("domain_behavior")),
+            ("road", s("domain")),
+            ("track", s("behavior")),
         ]);
         render(
             vec![
                 Kind::new(
-                    &old,
+                    &domain,
                     &registry,
                     vec!["mail::DERB_SEND".into(), "shop::DERB_BUY".into()],
                 )
                 .unwrap(),
-                Kind::new(&new, &registry, vec!["platform::PERB_RUN".into()]).unwrap(),
+                Kind::new(&platform, &registry, vec!["platform::PERB_RUN".into()]).unwrap(),
                 Kind::new(&wf, &registry, vec![]).unwrap(),
             ],
             query,
         )
     }
     #[test]
-    fn groups_by_observed_namespace_and_preserves_declared_placement() {
+    fn groups_by_observed_namespace_and_keeps_each_lane() {
         let h = example(
-            "q=rb&place=Part+%C2%B7+domain+binding&category=operational&namespace=mail&usage=Present",
+            "q=rb&lane=domain+binding&category=operational&namespace=mail&usage=Present",
         );
         for needle in [
             "1 of 3 kinds",
             "./kind/domain_binding_example",
-            "./artifact/platform::PPKC_EXAMPLE",
+            "./artifact/platform::PPKD_EXAMPLE",
             "./artifact/mail::DERB_SEND",
             "mail (1)",
-            "<td>Part · domain binding</td>",
+            "<td>domain binding</td>",
         ] {
             assert!(h.contains(needle), "{needle}");
         }
@@ -265,7 +259,7 @@ mod tests {
     #[test]
     fn compares_suffixes_and_keeps_unused_kinds() {
         let h = example("sort=Suffix");
-        assert!(h.contains("3 of 3 kinds") && h.contains("<td>Lane · platform binding</td>"));
+        assert!(h.contains("3 of 3 kinds") && h.contains("<td>platform binding</td>"));
         assert!(
             h.find("DERB").unwrap() < h.find("PERB").unwrap()
                 && h.find("PERB").unwrap() < h.find("DBWF").unwrap()
@@ -302,6 +296,8 @@ pub(super) fn combined(
             .get("vocabulary")
             .ok_or("Missing vocabulary")?
             .list()
+            .iter()
+            .filter(|e| authored(e))
         {
             let name = entry.str_at(&["kind"]).ok_or("Missing kind")?;
             let mut ids = Vec::new();
@@ -323,8 +319,8 @@ pub(super) fn combined(
             // Keep differing definitions separate even if the code is unchanged.
             let key = (
                 super::canonical_text(entry),
-                row.contract,
-                row.contract.and_then(|id| source.inventory.get(id)),
+                row.definition,
+                row.definition.and_then(|id| source.inventory.get(id)),
             );
             let instances = std::mem::take(&mut row.instances);
             let base = row.base.clone();
@@ -343,22 +339,22 @@ pub(super) fn combined(
     if !matrix {
         return Ok(render(rows, query));
     }
-    let placements: BTreeSet<_> = rows.iter().map(|r| &r.placement).collect();
+    let lanes: BTreeSet<_> = rows.iter().map(|r| &r.lane).collect();
     let categories: BTreeSet<_> = rows.iter().map(|r| r.category).collect();
     let mut html = String::from(
-        "<p>Distinct artifact versions by declared placement and category. Select a code to inspect its instances across systems.</p><div class=matrix-scroll><table><tr><th>Category</th>",
+        "<p>Distinct artifact versions by lane and category. Select a code to inspect its instances across systems.</p><div class=matrix-scroll><table><tr><th>Category</th>",
     );
-    for p in &placements {
-        write!(html, "<th>{}</th>", esc(p)).unwrap();
+    for l in &lanes {
+        write!(html, "<th>{}</th>", esc(l)).unwrap();
     }
     html.push_str("</tr>");
     for category in categories {
         write!(html, "<tr><th>{}</th>", esc(category)).unwrap();
-        for p in &placements {
+        for l in &lanes {
             html.push_str("<td>");
             for r in rows
                 .iter()
-                .filter(|r| r.category == category && &r.placement == *p)
+                .filter(|r| r.category == category && &r.lane == *l)
             {
                 write!(
                     html,

@@ -5,7 +5,7 @@
 //! declared reads and accepted root metadata. Add `?json` to see the answers a page used.
 //! The page loads nothing from the network and runs no script.
 //!
-//! **Reaching 127.0.0.1 gives no standing (AI-18).** When a platform actor is declared with
+//! **Reaching 127.0.0.1 gives no standing (AI-18).** When a reader is declared with
 //! `operator_token`, the server starts only with that token, and opens or prints an address that carries
 //! it. The browser shows the token once, in `?token=`, and the server keeps it in a cookie after
 //! that. `?as=` names an actor declared with `declared_name`. Every other request is unidentified,
@@ -270,9 +270,33 @@ fn route(snap: &Snapshot, target: &str, principal: &str, evidence: &Path, scoped
     }
 }
 
-/// D152 uses lanes. Older seals can declare a binding part instead (D41).
-fn group(e: &Value) -> Option<&str> {
-    e.str_at(&["lane"]).or_else(|| e.str_at(&["part"]))
+/// The lane of a kind that people author: its road and its track, such as `domain behavior`.
+fn lane(e: &Value) -> String {
+    [e.str_at(&["road"]), e.str_at(&["track"])].into_iter().flatten().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether people author this kind. Runs produce the others, at level 0. They have no code, and a
+/// snapshot holds none of their records.
+fn authored(e: &Value) -> bool {
+    e.get("code").is_some()
+}
+
+/// The definition the registry lists for a kind.
+fn definition(vocab: &Value, kind: &str) -> Option<String> {
+    vocab.get("registry")?.list().iter().find(|e| e.str_at(&["kind"]) == Some(kind))?.str_at(&["definition"]).map(String::from)
+}
+
+/// The kinds that runs produce, each with a link to its definition.
+fn produced(entries: &[Value]) -> String {
+    let mut out = String::from("<h2>Kinds that runs produce</h2><p class=muted>Runs write these records to the evidence and the domains' stores. A snapshot holds none of them.</p><table><tr><th>Kind</th><th>Road</th><th>Category</th></tr>");
+    for e in entries.iter().filter(|e| !authored(e)) {
+        let kind = esc(e.str_at(&["kind"]).unwrap_or(""));
+        out.push_str(&format!(
+            "<tr><td><a href=\"./kind/{kind}\">{kind}</a></td><td>{}</td><td>{}</td></tr>",
+            esc(e.str_at(&["road"]).unwrap_or("")), esc(e.str_at(&["category"]).unwrap_or(""))
+        ));
+    }
+    out + "</table>"
 }
 
 fn esc(s: &str) -> String {
@@ -407,7 +431,7 @@ impl Page<'_> {
     /// workflow reaches by reference, and a dash where the ledger decided there are none.
     fn operations(&mut self, base: &str) -> Result<(String, String), String> {
         let mut systems: Vec<String> = Vec::new();
-        for wf in self.identities("workflow")? {
+        for wf in self.identities("atomic_workflow")? {
             let ns = wf.split_once("::").map(|(n, _)| n.to_string()).unwrap_or_default();
             if !systems.contains(&ns) {
                 systems.push(ns);
@@ -498,18 +522,18 @@ impl Page<'_> {
             body.push_str(&format!("<span>{} · {}</span>", esc(member), esc(part)));
         }
         body.push_str("</div>");
-        let entries = vocab.get("vocabulary").map(|v| v.list().to_vec()).unwrap_or_default();
+        let all = vocab.get("vocabulary").map(|v| v.list().to_vec()).unwrap_or_default();
+        let entries: Vec<&Value> = all.iter().filter(|e| authored(e)).collect();
         let mut lanes: Vec<String> = Vec::new();
         for e in &entries {
-            let lane = group(e).unwrap_or("").to_string();
-            if !lanes.contains(&lane) {
-                lanes.push(lane);
+            if !lanes.contains(&lane(e)) {
+                lanes.push(lane(e));
             }
         }
-        for lane in lanes {
+        for l in lanes {
             let mut lane_total = 0;
             let mut table = String::from("<table><tr><th>Code</th><th>Kind</th><th>Category</th><th>Artifacts</th></tr>");
-            for e in entries.iter().filter(|e| group(e) == Some(lane.as_str())) {
+            for e in entries.iter().filter(|e| lane(e) == l) {
                 let kind = e.str_at(&["kind"]).unwrap_or("");
                 let n = self.identities(kind)?.len();
                 lane_total += n;
@@ -518,35 +542,36 @@ impl Page<'_> {
                     esc(e.str_at(&["code"]).unwrap_or("")), esc(e.str_at(&["category"]).unwrap_or("")), k = esc(kind)
                 ));
             }
-            body.push_str(&format!("<h2>{} <span class=muted>· {lane_total} of {artifacts} artifacts</span></h2>{table}</table>", esc(&lane.replace('_', " "))));
+            body.push_str(&format!("<h2>{} <span class=muted>· {lane_total} of {artifacts} artifacts</span></h2>{table}</table>", esc(&l)));
         }
+        body.push_str(&produced(&all));
         Ok(("Snapshot".into(), body))
     }
 
     fn kinds(&mut self) -> Result<(String, String), String> {
         let vocab = self.vocabulary()?;
-        let entries = vocab.get("vocabulary").map(|v| v.list().to_vec()).unwrap_or_default();
-        let categories = vocab.get("categories").map(|v| v.list().to_vec()).unwrap_or_default();
+        let all = vocab.get("vocabulary").map(|v| v.list().to_vec()).unwrap_or_default();
+        let entries: Vec<&Value> = all.iter().filter(|e| authored(e)).collect();
+        let categories = self.categories(&vocab)?;
         let mut lanes: Vec<String> = Vec::new();
         for e in &entries {
-            let lane = group(e).unwrap_or("").to_string();
-            if !lanes.contains(&lane) {
-                lanes.push(lane);
+            if !lanes.contains(&lane(e)) {
+                lanes.push(lane(e));
             }
         }
         let cats: Vec<String> = categories.iter().filter_map(|c| c.str_at(&["category"]).map(String::from)).collect();
         let (label_w, col_w, box_h, gap, head_h) = (120, 240, 26, 6, 34);
         let mut rows_h = Vec::new();
         for c in &cats {
-            let most = lanes.iter().map(|l| entries.iter().filter(|e| group(e) == Some(l) && e.str_at(&["category"]) == Some(c)).count()).max().unwrap_or(0);
+            let most = lanes.iter().map(|l| entries.iter().filter(|e| lane(e) == **l && e.str_at(&["category"]) == Some(c)).count()).max().unwrap_or(0);
             rows_h.push(most.max(1) * (box_h + gap) + 14);
         }
         let width = label_w + lanes.len() * col_w + 10;
         let height = head_h + rows_h.iter().sum::<usize>() + 10;
         let mut svg = format!("<svg viewBox=\"0 0 {width} {height}\" width=\"100%\" role=img aria-label=\"Kinds by lane and category\" xmlns=\"http://www.w3.org/2000/svg\">");
-        for (i, lane) in lanes.iter().enumerate() {
+        for (i, l) in lanes.iter().enumerate() {
             let x = label_w + i * col_w;
-            svg.push_str(&format!("<text x=\"{}\" y=\"20\" class=cat>{}</text>", x + 6, esc(&lane.replace('_', " "))));
+            svg.push_str(&format!("<text x=\"{}\" y=\"20\" class=cat>{}</text>", x + 6, esc(l)));
             svg.push_str(&format!("<line x1=\"{x}\" y1=\"28\" x2=\"{x}\" y2=\"{height}\" stroke=\"currentColor\" stroke-opacity=\".15\"/>"));
         }
         let palette = ["#5b8def", "#d9822b", "#2f9e72", "#a05ec9", "#c94f6d", "#7a8794"];
@@ -554,9 +579,9 @@ impl Page<'_> {
         for (ci, c) in cats.iter().enumerate() {
             svg.push_str(&format!("<text x=\"4\" y=\"{}\" class=cat>{}</text>", y + 18, esc(c)));
             svg.push_str(&format!("<line x1=\"0\" y1=\"{y}\" x2=\"{width}\" y2=\"{y}\" stroke=\"currentColor\" stroke-opacity=\".15\"/>"));
-            for (li, lane) in lanes.iter().enumerate() {
+            for (li, l) in lanes.iter().enumerate() {
                 let mut by = y + 6;
-                for e in entries.iter().filter(|e| group(e) == Some(lane.as_str()) && e.str_at(&["category"]) == Some(c.as_str())) {
+                for e in entries.iter().filter(|e| lane(e) == *l && e.str_at(&["category"]) == Some(c.as_str())) {
                     let kind = e.str_at(&["kind"]).unwrap_or("");
                     let n = self.identities(kind)?.len();
                     let x = label_w + li * col_w + 6;
@@ -572,7 +597,7 @@ impl Page<'_> {
             y += rows_h[ci];
         }
         svg.push_str("</svg>");
-        let mut body = format!("<p class=muted>Each box counts artifacts of one kind across the {} artifacts in this snapshot. Columns show lanes or binding parts and rows show categories. <a href='./kind-index'>Browse the Kind Code Index</a></p>{svg}", self.snap.artifact_count());
+        let mut body = format!("<p class=muted>Each box counts artifacts of one kind across the {} artifacts in this snapshot. Each column is a lane, a road and its track, and each row is a category. <a href='./kind-index'>Browse the Kind Code Index</a></p>{svg}", self.snap.artifact_count());
         body.push_str("<h2>What each category may refer to</h2><table><tr><th>Category</th><th>May refer to</th><th>Authority</th><th>Runs</th></tr>");
         for c in &categories {
             body.push_str(&format!(
@@ -584,23 +609,42 @@ impl Page<'_> {
             ));
         }
         body.push_str("</table>");
+        body.push_str(&produced(&all));
         Ok(("Kinds map".into(), body))
+    }
+
+    /// The categories. The definition of a kind definition states them, and the registry names it.
+    fn categories(&mut self, vocab: &Value) -> Result<Vec<Value>, String> {
+        let id = definition(vocab, "kind_definition").ok_or("the registry names no definition for kind_definition")?;
+        Ok(self.artifact_read(&id)?.at(&["declaration", "categories"]).map(|c| c.list().to_vec()).unwrap_or_default())
     }
 
     fn kind(&mut self, kind: &str) -> Result<(String, String), String> {
         let vocab = self.vocabulary()?;
         let entry = vocab.get("vocabulary").map(|v| v.list().to_vec()).unwrap_or_default().into_iter()
             .find(|e| e.str_at(&["kind"]) == Some(kind)).ok_or_else(|| format!("the vocabulary lists no kind {kind}"))?;
-        let contract = vocab.get("registry").map(|r| r.list().to_vec()).unwrap_or_default().into_iter()
-            .find(|e| e.str_at(&["kind"]) == Some(kind)).and_then(|e| e.str_at(&["contract"]).map(String::from));
-        let mut body = format!(
-            "<p>Code <code>{}</code> · lane or part {} · category {} · governance assertion {}</p>",
-            esc(entry.str_at(&["code"]).unwrap_or("")), esc(group(&entry).unwrap_or("")),
-            esc(entry.str_at(&["category"]).unwrap_or("")), esc(entry.str_at(&["governance_assertion"]).unwrap_or(""))
-        );
-        if let Some(c) = contract {
+        let mut body = if authored(&entry) {
+            format!(
+                "<p>Code <code>{}</code> · lane {} · category {} · governance assertion {}</p>",
+                esc(entry.str_at(&["code"]).unwrap_or("")), esc(&lane(&entry)),
+                esc(entry.str_at(&["category"]).unwrap_or("")), esc(entry.str_at(&["governance_assertion"]).unwrap_or(""))
+            )
+        } else {
+            format!(
+                "<p>Runs produce this kind · road {} · category {}</p>",
+                esc(entry.str_at(&["road"]).unwrap_or("")), esc(entry.str_at(&["category"]).unwrap_or(""))
+            )
+        };
+        if let Some(c) = definition(&vocab, kind) {
             let decl = self.artifact_read(&c)?;
-            body.push_str(&format!("<h2>Fields</h2><p>From the contract {}.</p><table><tr><th>Field</th><th>Required</th><th>Holds</th></tr>", link(&c)));
+            if let Some(from) = decl.at(&["declaration", "produced", "fields_from"]).and_then(Value::as_str) {
+                body.push_str(&format!(
+                    "<h2>Fields</h2><p>A record of this kind takes its fields from the {} it follows ({}). A snapshot holds no record of this kind.</p>",
+                    esc(&from.replace('_', " ")), link(&c)
+                ));
+                return Ok((format!("Kind {kind}"), body));
+            }
+            body.push_str(&format!("<h2>Fields</h2><p>From the definition {}.</p><table><tr><th>Field</th><th>Required</th><th>Holds</th></tr>", link(&c)));
             if let Some(Value::Map(fields)) = decl.at(&["declaration", "fields"]) {
                 for (f, def) in &fields.0 {
                     let req = matches!(def.get("required"), Some(Value::Bool(true)));
@@ -643,11 +687,11 @@ impl Page<'_> {
         Ok((id.to_string(), body))
     }
 
-    /// One table per system: a row per runtime binding, with the fuel its component's runs used
+    /// One table per system: a row per realization binding, with the fuel its component's runs used
     /// under this snapshot against the fuel each run earned.
     fn profile(&mut self) -> Result<(String, String), String> {
         let mut systems: Vec<String> = Vec::new();
-        for b in self.identities("domain_execution_runtime_binding")? {
+        for b in self.identities("domain_realization_binding")? {
             let ns = b.split_once("::").map(|(n, _)| n.to_string()).unwrap_or_default();
             if !systems.contains(&ns) {
                 systems.push(ns);
@@ -673,14 +717,14 @@ impl Page<'_> {
         Ok(("Fuel profile".into(), body))
     }
 
-    /// One table per federation manifest the snapshot holds: each member domain, its release, and
+    /// One table per manifest the snapshot holds: each member domain, its release, and
     /// the identity of the release's sealed binding. The manifest points to each member, and copies
     /// nothing from it.
     fn members(&mut self, scoped: bool) -> Result<(String, String), String> {
-        let manifests = self.identities("federation_manifest")?;
+        let manifests = self.identities("manifest")?;
         let mut body = String::from("<p class=muted>A federation composes domain releases. Its manifest names each member by its release and by the identity of the release's executable seal, and lists the services one member may ask of another. Each member keeps its own ledger, snapshot chain and owner.</p>");
         if manifests.is_empty() {
-            body.push_str("<p>This snapshot holds no federation manifest.</p>");
+            body.push_str("<p>This snapshot holds no manifest.</p>");
         }
         for m in manifests {
             let a = self.artifact_read(&m)?;
@@ -758,8 +802,13 @@ fn rows(id: &str, decl: &Value) -> String {
             Some(c) => format!("<code>{}</code>", esc(c)),
             None => format!("gap: {}", esc(r.str_at(&["gap"]).unwrap_or(""))),
         };
+        // a row that runs ahead of the published standard names the proposed change it rests on
+        let ahead = match (r.str_at(&["ahead"]), r.get("change")) {
+            (Some(a), Some(c)) => format!(" <small>{} · change {}</small>", esc(&a.replace('_', " ")), esc(&canonical_text(c))),
+            _ => String::new(),
+        };
         out.push_str(&format!(
-            "<tr><td><code>{}#{}</code></td><td>{}</td><td>{how}</td><td>{}</td></tr>",
+            "<tr><td><code>{}#{}</code></td><td>{}{ahead}</td><td>{how}</td><td>{}</td></tr>",
             esc(id), esc(req), esc(r.str_at(&["title"]).unwrap_or("")), esc(r.str_at(&["proof"]).unwrap_or(""))
         ));
     }

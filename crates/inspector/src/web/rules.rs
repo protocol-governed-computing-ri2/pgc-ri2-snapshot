@@ -6,12 +6,12 @@ use std::fmt::Write;
 
 pub(super) const KINDS: [&str; 7] = [
     "domain_constitution",
-    "domain_security_binding",
-    "workflow",
-    "federation_manifest",
+    "grant_set",
+    "atomic_workflow",
+    "manifest",
     "federation_constitution",
     "platform_constitution",
-    "kind_contract",
+    "kind_definition",
 ];
 
 pub(super) struct Rule {
@@ -50,12 +50,12 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
     }
     for (i, c) in conditions.iter().enumerate() {
         if !referenced[i] {
-            let group = if kind == "kind_contract" { "Kind conditions" } else { "Other conditions" };
+            let group = if kind == "kind_definition" { "Kind conditions" } else { "Other conditions" };
             let title = c.str_at(&["says"]).unwrap_or(field(c, "condition"));
             add(group, &format!("Condition {}", i + 1), title.into(), c, vec![]);
         }
     }
-    // a security binding's grants: the command grant's authorization, and each other trigger
+    // a grant set's grants: the command grant's authorization, and each other trigger
     // with the reason the owner grants it
     for g in list("grants") {
         let name = format!("{}#{}", id, field(g, "grant"));
@@ -76,7 +76,7 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
     }
     for call in list("requests") {
         let contract = field(call, "contract");
-        if kind == "federation_manifest" {
+        if kind == "manifest" {
             add("Federation requests", field(call, "caller"), contract.into(), call, vec![]);
         } else {
             add("Workflow requests", op, contract.into(), call, vec![]);
