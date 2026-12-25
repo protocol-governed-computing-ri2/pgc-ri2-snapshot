@@ -4,11 +4,12 @@ use super::{Page, Value, decode, esc, link, pretty};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-pub(super) const KINDS: [&str; 6] = [
+pub(super) const KINDS: [&str; 7] = [
     "domain_constitution",
     "domain_security_binding",
     "workflow",
     "federation_manifest",
+    "federation_constitution",
     "platform_constitution",
     "kind_contract",
 ];
@@ -69,6 +70,9 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
         if step.get("guard").is_some() {
             add("Workflow guards", op, format!("Step {} · {}", i + 1, field(step, "step")), step, vec![]);
         }
+    }
+    for duty in list("duties") {
+        add("Federation duties", field(duty, "concerns"), field(duty, "rule").into(), duty, vec![]);
     }
     for call in list("requests") {
         let contract = field(call, "contract");
