@@ -110,7 +110,7 @@ The root is the snapshot's self-description (SN-5, SN-6). It is a mapping in can
 | Key | Holds |
 |---|---|
 | `format` | `pgc-ri2-snapshot-v1` |
-| `name` | The seal's name (§3.5), such as `address_book.0@local_unsigned.0:policy` |
+| `name` | The seal's name (§3.5), such as `web_shop.0@local_unsigned.0:policy` |
 | `claimed_profile` | The identity of the platform profile the snapshot claims |
 | `provenance` | `{proposal, baseline, baseline_name, proposed_by, seals}`, from the proposal. `baseline` is the identity of the snapshot the seal builds on, and `baseline_name` its name, or `none` for the first. `seals` lists each part the seal changed, as `<member>.<part>` |
 | `members` | One `{member, parts}` per system, sorted by member. `parts` holds one `{part, digest, leaves}` per part the member holds, in the order `policy`, `behavior`, `binding`, `manifest` |
@@ -122,7 +122,7 @@ superseded artifact's entry holds `superseded_by`: the identity of its successor
 entries sorted by type, then name.
 
 **Each leaf sits in one part of one member** (D41). The member is the namespace of the leaf's name,
-such as `platform` or `address_book`. An artifact sits in its kind's part: the
+such as `platform` or `web_shop`. An artifact sits in its kind's part: the
 track the kind vocabulary names, `policy`, `behavior` or `binding`. A kind on the federation road
 sits in the `manifest` part. A component sits in its member's `binding` part. A part with no
 leaves is left out.
@@ -201,14 +201,14 @@ and an artifact's folder that keeps no version any more.
 `<platform>.<n>` for a platform, or `<domain>.<m>@<platform>.<n>` for a domain on a platform. A
 platform number counts that platform's releases. A domain number is the change request the release
 builds: `0` for the full ledger, `n` for `CR_n`. A seal's name adds the part it seals:
-`local_unsigned.0:policy`, `address_book.0@local_unsigned.0:binding`. A proposal names its release, and each seal adds the
+`local_unsigned.0:policy`, `web_shop.0@local_unsigned.0:binding`. A proposal names its release, and each seal adds the
 first part it changes.
 
 **Each child of a platform release's folder holds one system.** `genesis/` holds the platform's
 own, and `<domain>/` each domain's, with every release of it. So no domain may be named `genesis`.
 A seal's folder is its system's folder, then `releases/<m>/<part>/`, where `<m>` is the number of
 its release name: `local_unsigned.0:policy` sits in `local_unsigned.0/genesis/releases/0/policy/`, and
-`address_book.3@local_unsigned.1:binding` in `local_unsigned.1/address_book/releases/3/binding/`.
+`web_shop.3@local_unsigned.1:binding` in `local_unsigned.1/web_shop/releases/3/binding/`.
 
 **Federations sit beside the platforms, in `federations/`.** A federation's members may stand on
 several platforms, so no platform folder holds it. A manifest's name gives the federation's release

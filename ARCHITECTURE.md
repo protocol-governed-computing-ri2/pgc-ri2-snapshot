@@ -54,7 +54,7 @@ Everything RI-2 names by digest rests on one rule: **the same meaning always giv
 | **Part** | A member's policy, behavior or binding: its leaves, and the digest of their list (D41) |
 | **Root** | `root.json`, which lists each member's parts and each projection, and describes the snapshot. Only a snapshot whose every member holds exactly the three runnable parts, policy, behavior and binding, runs. A federation's manifest seals a fourth part, `manifest`, in `federations/`, and never runs |
 | **Identity** | The digest of the root's bytes. It covers every leaf and the self-description |
-| **Name** | A name for people, such as `address_book.0@local_unsigned.0:binding`. The store's `names.json` binds each name to one identity (D42) |
+| **Name** | A name for people, such as `web_shop.0@local_unsigned.0:binding`. The store's `names.json` binds each name to one identity (D42) |
 | **Layout** | A system's folder, `<platform>.<n>/genesis/` or `<platform>.<n>/<domain>/`, stores each version of each artifact and component once, in `artifacts/<namespace>/<KIND>/<NAME>/<m>.json` and `components/<namespace>/<NAME>/<m>.wasm`, under the release `<m>` that first sealed it (D43). Each seal is a folder `releases/<m>/<part>/`, holding `root.json` and `projections/`. A leaf the release does not store sits under a release down the seal's baseline chain |
 
 `SPECIFICATION.md` fixes each one byte for byte. A checker written in any language can reproduce a
@@ -105,8 +105,8 @@ as a read that leaves a record. The package holds no views (D63). The design is
 
 ## 6. One condition language, two readers
 
-A constitution states each rule that spans artifacts as a condition. A domain states its rules and
-its authorization the same way. The conditions crate evaluates a small subset of the Common
+A constitution states each rule that spans artifacts as a condition. A domain states its rules the
+same way. The conditions crate evaluates a small subset of the Common
 Expression Language: every expression it accepts is valid CEL. Construction applies constitutions
 with it, and the runtime evaluates domain rules with it, **so both read every rule the same way.**
 
@@ -133,7 +133,7 @@ Each evaluation runs within a step budget, and any error is a fault. An error ne
 
 ```sh
 W=~/protocol-governed-computing-ri2
-S=$(dirname $(grep -l '"proposal":"GENESIS_LOCAL_UNSIGNED","proposed_by":"platform_architect","seals":\["platform.binding"\]' $W/snapshots/*/root.json))
+S=$W/snapshots/local_unsigned.0/genesis/releases/0/binding
 I=$W/pgc-ri2-snapshot/target/release/inspect
 A="--evidence $W/evidence --token $W/data/platform/operator.token"
 $I $S $A --reads

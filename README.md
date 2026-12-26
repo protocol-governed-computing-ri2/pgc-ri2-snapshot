@@ -45,7 +45,7 @@ $I $S $A --show platform::PPAU_OWNER
 $I $S $A --serve
 $I --new-token <file>
 $I --release <release package>
-$I --release <release package> --trace web_mail::DBCS_SEND_MESSAGE
+$I --release <release package> --trace web_mail_client::DBCS_SEND_MESSAGE
 ```
 
 | Command | Does |
@@ -63,7 +63,7 @@ opens a snapshot only after acceptance checks 1 to 5 pass, and refuses any quest
 does not declare.
 
 **Every read of a snapshot is determined first, and leaves a record (SM-13, AI-18).** Each
-platform actor (`PBAC`) in the snapshot says how the inspector identifies it. The claimed profile's
+reader (`PBAC`) in the snapshot says how the inspector identifies it. The claimed profile's
 `read_surface.readers` names the actors that may read. `--token` names the token file that
 identifies the actor declared with `operator_token`. The file must be readable by its owner alone,
 and owned by the account that owns the snapshot. `--as` names an actor declared with
@@ -97,7 +97,7 @@ the server to that seal.
 
 - **Latest** marks the highest visible release number. A part name identifies
   what was sealed. **Parts held by this seal** shows the full composition.
-- **Family rules** and **Family patterns** combine a federation manifest with
+- **Family rules** and **Family patterns** combine a manifest with
   its exact member seals. If a pin is unavailable or disagrees with the named
   release, the combined view stops. Shared artifact versions count once by
   digest. Source links open the contributing seal. Append `?json` to see
@@ -107,14 +107,13 @@ the server to that seal.
   implementations. A change to an artifact's envelope also changes its digest.
 
 Inspection reads sealed data and writes read evidence. The runtime separately
-checks completeness and activation before executing requests. The federation
-manifest selects the domain snapshots that one server runs together.
+checks completeness and activation before executing requests. The manifest selects the domain snapshots that one server runs together.
 
 ### Inside one seal
 
 The header identifies the open release, its platform, the reader and the
 snapshot digest. A genesis shows platform rules. Open a domain release for
-its workflow rules or a federation manifest for permitted calls.
+its workflow rules or a manifest for permitted calls.
 
 **Rules** (`/rules`) lists requirements, conditions, authorizations, guards and
 requests. Choose a category or source artifact in the sidebar. Use **Apply**
