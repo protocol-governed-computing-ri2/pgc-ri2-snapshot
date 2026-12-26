@@ -150,3 +150,7 @@ nothing from the network, and runs no script.
 | `sha2` | SHA-256, the digest of every leaf and root (SPECIFICATION.md §2) |
 
 The web page uses the standard library's TCP listener.
+
+## Licence
+
+Apache-2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
