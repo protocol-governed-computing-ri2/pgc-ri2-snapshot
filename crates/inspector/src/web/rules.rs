@@ -71,6 +71,9 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
     for sep in list("separations") {
         add("Separations", field(sep, "requirement"), field(sep, "says").into(), sep, vec![]);
     }
+    for one in list("disclosures") {
+        add("Disclosures", field(one, "requirement"), field(one, "to").into(), one, vec![]);
+    }
     for duty in list("duties") {
         add("Federation duties", field(duty, "concerns"), field(duty, "rule").into(), duty, vec![]);
     }
