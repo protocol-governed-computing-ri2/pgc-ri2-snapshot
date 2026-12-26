@@ -5,10 +5,10 @@
 //! declared reads and accepted root metadata. Add `?json` to see the answers a page used.
 //! The page loads nothing from the network and runs no script.
 //!
-//! **Reaching 127.0.0.1 gives no standing (AI-18).** When a reader is declared with
-//! `operator_token`, the server starts only with that token, and opens or prints an address that carries
+//! **Reaching 127.0.0.1 gives no standing (AI-18).** When the operator token identifies a
+//! reader, the server starts only with that token, and opens or prints an address that carries
 //! it. The browser shows the token once, in `?token=`, and the server keeps it in a cookie after
-//! that. `?as=` names an actor declared with `declared_name`. Every other request is unidentified,
+//! that. `?as=` names a reader identified by a declared name. Every other request is unidentified,
 //! and gets a refusal with a record unless the profile gives every caller standing.
 
 use std::collections::BTreeMap;
@@ -119,8 +119,8 @@ fn operator(request: &str, query: &str, token: Option<&str>) -> Option<bool> {
 }
 
 /// The reader's principal: the actor the operator token identifies, when the request shows the
-/// token in its query or its cookie; the actor it names in `?as=`, when that actor is declared with
-/// `declared_name`; otherwise unidentified. The flag says whether to keep the token in a cookie.
+/// token in its query or its cookie; the reader it names in `?as=`, when a declared name identifies
+/// that reader; otherwise unidentified. The flag says whether to keep the token in a cookie.
 fn reader(snap: &Snapshot, query: &str, authenticated: Option<bool>) -> (String, bool) {
     if let (Some(keep), Ok(actor)) = (authenticated, snap.token_holder()) {
         return (actor, keep);

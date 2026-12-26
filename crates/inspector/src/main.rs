@@ -7,10 +7,10 @@
 //! snapshot only after acceptance checks 1 to 5 pass.
 //!
 //! **Every read is determined, and leaves a record in the evidence folder** (`access.rs`). The
-//! snapshot's readers say how the inspector identifies a reader. `--token` names the token
-//! file that identifies the actor declared with `operator_token`. `--as` names an actor declared
-//! with `declared_name`. A reader that shows neither is unidentified. The profile's readers decide
-//! which actors may read. `inspect --new-token <file>` writes a new token.
+//! snapshot's identifications say how the inspector knows a reader. `--token` names the file of
+//! the operator token. `--as` names a reader identified by a declared name. A reader that shows
+//! neither is unidentified. The profile's readers decide who may read. `inspect --new-token <file>`
+//! writes a new token.
 //!
 //! `inspect --release <package>` verifies a release package and writes nothing (`release.rs`).
 //! `--trace <identity>...` then follows each artifact named back to the ledger questions behind it,
@@ -193,9 +193,9 @@ fn run(a: &[&str]) -> i32 {
 }
 
 /// The reader's principal, the operator token when the reader showed a valid one, and a note on
-/// why a reader that showed something stays unidentified. The declared readers decide what
-/// counts: the token identifies the actor declared with `operator_token`, and `--as` names an actor
-/// declared with `declared_name`.
+/// why a reader that showed something stays unidentified. The identifications decide what
+/// counts: the token identifies the reader whose credential it is, and `--as` names a reader
+/// identified by a declared name.
 fn identify(snap: &Snapshot, dir: &Path, shown: &Shown) -> (String, Option<String>, Option<String>) {
     if let Some(t) = shown.token {
         return match access::operator_token(dir, Path::new(t)).and_then(|token| snap.token_holder().map(|actor| (actor, token))) {

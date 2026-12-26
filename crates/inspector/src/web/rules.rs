@@ -55,21 +55,21 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
             add(group, &format!("Condition {}", i + 1), title.into(), c, vec![]);
         }
     }
-    // a grant set's grants: the command grant's authorization, and each other trigger
-    // with the reason the owner grants it
+    // a grant set's grants, each with the reason the owner grants it: the command grant names people
+    // and roles, and each other grant a member
     for g in list("grants") {
         let name = format!("{}#{}", id, field(g, "grant"));
-        if let Some(auth) = g.at(&["command", "authorization"]) {
-            add("Authorizations", &name, field(auth, "when").into(), auth, vec![]);
-        } else {
-            add("Grants", &name, field(g, "reason").into(), g, vec![]);
-        }
+        let group = if g.get("command").is_some() { "Authorizations" } else { "Grants" };
+        add(group, &name, field(g, "reason").into(), g, vec![]);
     }
     let op = decl.str_at(&["intent", "operation"]).unwrap_or("");
     for (i, step) in list("steps").iter().enumerate() {
         if step.get("guard").is_some() {
             add("Workflow guards", op, format!("Step {} · {}", i + 1, field(step, "step")), step, vec![]);
         }
+    }
+    for sep in list("separations") {
+        add("Separations", field(sep, "requirement"), field(sep, "says").into(), sep, vec![]);
     }
     for duty in list("duties") {
         add("Federation duties", field(duty, "concerns"), field(duty, "rule").into(), duty, vec![]);
@@ -152,6 +152,14 @@ fn fields(html: &mut String, row: &Value) {
         ("reason", "Reason"),
         ("proof", "Proof"),
         ("grant", "Grant"),
+        ("command", "Who may command it"),
+        ("service", "Service"),
+        ("reply", "Reply"),
+        ("event", "Event"),
+        ("deadline", "Deadline"),
+        ("roles", "Roles kept apart"),
+        ("operations", "Operations"),
+        ("own_record", "Own record"),
         ("on", "Trigger"),
         ("record_type", "Record type"),
         ("guard", "Guard"),
@@ -400,8 +408,7 @@ fn compare<'a>(html: &mut String, rules: &[&'a Rule]) {
             }
         };
         if r.category == "Authorizations" {
-            add("Authorization", field(&r.row, "when"));
-            add("Refusal message", field(&r.row, "refuses_with"));
+            add("Authorization", field(&r.row, "reason"));
         }
         for c in std::iter::once(&r.row).chain(r.checks.iter().map(|(_, c)| c)) {
             add("Check", field(c, "check"));
@@ -428,7 +435,7 @@ fn compare<'a>(html: &mut String, rules: &[&'a Rule]) {
         if last != kind {
             last = kind;
             let title = match kind {
-                "Authorization" => "Shared authorization expressions",
+                "Authorization" => "Shared reasons for an authorization",
                 "Check" => "Repeated checks",
                 "Refusal message" => "Repeated refusal messages",
                 "Message expression" => "Repeated message expressions",

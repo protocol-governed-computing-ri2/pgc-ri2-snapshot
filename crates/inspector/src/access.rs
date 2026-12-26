@@ -1,18 +1,17 @@
 //! Who may read, and the record of each read (SM-13, AI-18, `5b` §11).
 //!
-//! The snapshot declares who may read. Each `reader` artifact declares one principal and how
-//! the inspector identifies it. The claimed profile's `read_surface.readers` names the actors that
-//! hold standing. Reaching the inspector gives no standing: a reader on the same host is still
-//! unidentified until it shows what an actor's `identified_by` asks for.
+//! The snapshot declares who may read. Each `reader` artifact declares one principal, and its
+//! `platform_identification` says how the inspector knows it. The claimed profile's
+//! `read_surface.readers` names the readers that hold standing. Reaching the inspector gives no
+//! standing: a reader on the same host is still unidentified until it shows what its identification asks for.
 //!
 //! - **The inspector identifies a reader first, then checks its standing.** The principal is a
-//!   declared actor, or `unidentified`. Standing comes only from the profile's readers. An actor
-//!   identified by `not_identified` stands for every caller, so naming it gives every reader standing.
-//! - **The operator token identifies the actor declared with `operator_token`.** It is a file of 64
+//!   declared reader, or `unidentified`. Standing comes only from the profile's readers. The reader
+//!   `every_caller` stands for everybody, so naming it gives every reader standing.
+//! - **The operator token identifies the reader whose credential it is.** It is a file of 64
 //!   hex characters that only its owner can read, owned by the account that owns the snapshot.
-//!   `inspect --new-token <file>` writes one. An actor declared with `declared_name` is identified
-//!   by the name the reader gives. This inspector verifies no credential, so it identifies no actor
-//!   declared with `verified_credential`.
+//!   `inspect --new-token <file>` writes one. A reader identified by a declared name is known
+//!   by the name it gives. The inspector knows no reader that has no identification.
 //! - **The inspector determines every read before it answers.** It checks the reader's standing
 //!   first, then answers. It writes one record of the read or the refusal into the evidence folder,
 //!   whatever the outcome, so a read leaves the same kind of evidence as any other determination.
@@ -30,6 +29,9 @@ use crate::{map, Inputs, Snapshot};
 
 /// The principal of a reader the inspector identified as no declared actor.
 pub const UNIDENTIFIED: &str = "unidentified";
+
+/// The reader that stands for everybody.
+const EVERY_CALLER: &str = "every_caller";
 
 fn s(x: &str) -> Value {
     Value::Str(x.to_string())
@@ -75,11 +77,15 @@ impl Snapshot {
         self.artifacts.get(&self.claimed).and_then(|p| p.at(&["declaration", "read_surface"]))
     }
 
-    /// Every declared reader, as (identity, actor word, identified_by).
+    /// Every declared reader, as (identity, actor word, how the platform knows it): the credential its
+    /// identification verifies, or else its method, or nothing for a reader with no identification.
     pub fn actors(&self) -> Vec<(&str, &str, &str)> {
-        self.artifacts.iter().filter(|(_, a)| a.str_at(&["envelope", "kind"]) == Some("reader"))
-            .map(|(id, a)| (id.as_str(), a.str_at(&["declaration", "actor"]).unwrap_or(""), a.str_at(&["declaration", "identified_by"]).unwrap_or("")))
-            .collect()
+        let of_kind = |kind: &'static str| self.artifacts.iter().filter(move |(_, a)| a.str_at(&["envelope", "kind"]) == Some(kind));
+        of_kind("reader").map(|(id, a)| {
+            let known_by = of_kind("platform_identification").find(|(_, i)| i.str_at(&["declaration", "identifies"]) == Some(id.as_str()))
+                .and_then(|(_, i)| i.str_at(&["declaration", "credential"]).or_else(|| i.str_at(&["declaration", "method"])));
+            (id.as_str(), a.str_at(&["declaration", "actor"]).unwrap_or(""), known_by.unwrap_or(""))
+        }).collect()
     }
 
     /// The one declared actor the operator token identifies, or why there is none.
@@ -102,7 +108,7 @@ impl Snapshot {
         let readers = self.read_surface().and_then(|r| r.get("readers")).map(Value::strs).unwrap_or_default();
         let actors = self.actors();
         let named = |id: &str| actors.iter().any(|(a, actor, _)| *a == id && readers.contains(actor));
-        let everyone = actors.iter().any(|(_, actor, by)| *by == "not_identified" && readers.contains(actor));
+        let everyone = readers.contains(&EVERY_CALLER) && actors.iter().any(|(_, actor, _)| *actor == EVERY_CALLER);
         if everyone || named(principal) {
             return Ok(format!("{}#read_surface.readers", self.claimed));
         }
