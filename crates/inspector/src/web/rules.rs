@@ -59,7 +59,9 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
     // and roles, and each other grant a member
     for g in list("grants") {
         let name = format!("{}#{}", id, field(g, "grant"));
-        let group = if g.get("command").is_some() { "Authorizations" } else { "Grants" };
+        let group = [("command", "Command grants"), ("service", "Service grants"),
+            ("event", "Event grants"), ("deadline", "Deadline grants"), ("reply", "Reply grants")]
+            .into_iter().find(|(key, _)| g.get(key).is_some()).map_or("Grants", |(_, label)| label);
         add(group, &name, field(g, "reason").into(), g, vec![]);
     }
     let op = decl.str_at(&["intent", "operation"]).unwrap_or("");
@@ -410,8 +412,8 @@ fn compare<'a>(html: &mut String, rules: &[&'a Rule]) {
                 sets.entry((kind, value)).or_default().push(r);
             }
         };
-        if r.category == "Authorizations" {
-            add("Authorization", field(&r.row, "reason"));
+        if r.category.ends_with(" grants") {
+            add("Grant reason", field(&r.row, "reason"));
         }
         for c in std::iter::once(&r.row).chain(r.checks.iter().map(|(_, c)| c)) {
             add("Check", field(c, "check"));

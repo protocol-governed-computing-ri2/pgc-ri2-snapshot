@@ -227,7 +227,7 @@ impl Snapshot {
             let ingress: Vec<String> = field(&wf, "ingress").into_iter().collect();
             let egress: Vec<String> = field(&wf, "egress").into_iter().collect();
             let announces: Vec<String> = decl(&wf).and_then(|d| d.get("announces")).map(|l| l.strs().into_iter().map(String::from).collect()).unwrap_or_default();
-            // the atom's subdomain, and each record type it reads; a read of another subdomain's type is a
+            // the workflow's subdomain, and each record type it reads; a read of another subdomain's type is a
             // dependency across subdomains (design 2b §5)
             let subdomain = field(&wf, "subdomain").unwrap_or_default();
             let reads: Vec<String> = decl(&wf).and_then(|d| d.at(&["intent", "reads"])).map(|l| l.strs().into_iter().map(String::from).collect()).unwrap_or_default();

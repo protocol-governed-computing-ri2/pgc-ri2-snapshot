@@ -8,6 +8,7 @@ struct Instance {
     id: String,
     origin: String,
     label: String,
+    shared: String,
 }
 
 struct Kind<'a> {
@@ -30,6 +31,7 @@ impl<'a> Kind<'a> {
                 id,
                 origin: String::new(),
                 label: String::new(),
+                shared: String::new(),
             });
         }
         Ok(Self {
@@ -186,6 +188,7 @@ fn render(mut rows: Vec<Kind<'_>>, query: &str) -> String {
                         esc(&item.label)
                     )
                     .unwrap();
+                    html.push_str(&item.shared);
                 }
             }
             html.push_str("</details>");
@@ -285,6 +288,12 @@ pub(super) fn combined(
 ) -> Result<String, String> {
     let mut rows = BTreeMap::new();
     let mut seen = BTreeSet::new();
+    let mut membership = BTreeMap::<&str, Vec<_>>::new();
+    for source in sources {
+        for digest in source.inventory.values() {
+            membership.entry(digest).or_default().push(source.snap);
+        }
+    }
     for source in sources {
         let registry = source
             .vocab
@@ -315,6 +324,14 @@ pub(super) fn combined(
             for item in row.instances.values_mut().flatten() {
                 item.origin = source.snap.identity.clone();
                 item.label = source.snap.name.clone();
+                let members = &membership[source.inventory[&item.id].as_str()];
+                if members.len() > 1 {
+                    write!(item.shared, "<details><summary>Shared by {} seals</summary>", members.len()).unwrap();
+                    for snap in members {
+                        write!(item.shared, r#"<a href="/s/{}/">{}</a>"#, snap.identity, esc(&snap.name)).unwrap();
+                    }
+                    item.shared.push_str("</details>");
+                }
             }
             // Keep differing definitions separate even if the code is unchanged.
             let key = (

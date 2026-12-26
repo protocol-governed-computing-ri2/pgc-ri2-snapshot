@@ -41,7 +41,7 @@ pre{padding:14px;overflow-x:auto}
 table{border-spacing:0;font-size:14px}
 td,th{padding:8px 12px;text-align:left;vertical-align:top}
 tr+tr td,tr+tr th{border-top:1px solid var(--line)}
-th{color:var(--muted);font-weight:600}
+th{color:var(--muted);font-weight:600;overflow-wrap:normal}
 svg text{fill:var(--fg);font:12px system-ui,sans-serif}
 svg .cat{fill:var(--muted);font-weight:600}
 .report,.asidehead,.pick{justify-content:space-between;gap:8px}
@@ -136,3 +136,25 @@ small{color:var(--warn);background:var(--sand);border-radius:5px;font-size:12px;
 .kind-index details+details{margin-top:6px}
 @media(min-width:1100px){.filters.kind-controls{grid-template-columns:1.4fr 1.4fr repeat(4,1fr) auto}}
 .matrix-scroll{overflow-x:auto}.matrix-scroll .chip{white-space:nowrap;margin-bottom:5px}.matrix-scroll table{width:100%}
+.matrix-scroll th:first-child{min-width:12rem;white-space:nowrap;overflow-wrap:normal}
+
+/* Authorization starts from people. */
+.views{display:inline-flex;gap:4px;padding:4px;margin:0 0 12px;border:1px solid var(--line);border-radius:9px;background:var(--box)}
+.views a,.views strong{padding:7px 14px;border-radius:6px;font-size:14px;font-weight:600}
+.views strong{background:var(--wash);color:var(--accent)}
+.verb{display:inline-block;width:22px;text-align:center;font:600 12px/20px ui-monospace,Menlo,monospace;border-radius:4px;color:var(--muted);text-decoration:none;margin-right:2px}
+abbr.verb{cursor:help;color:var(--accent);background:var(--wash)}
+abbr.verb.create,abbr.verb.update{color:var(--warn);background:var(--sand)}
+abbr.verb.delete{color:var(--danger);background:var(--sand)}
+.reach td,.reach th{white-space:nowrap}
+.reach th small{margin-left:4px}
+.acts td{overflow-wrap:break-word;min-width:150px}
+.inside .fields+.matrix-scroll{margin-top:16px}
+.inside .chip{margin-bottom:6px}
+.toGaps{margin-left:14px;font-size:14px;font-weight:600;color:var(--warn)}
+.report .pins{margin:0}
+.report+.cluster{margin-top:10px}
+.seal{margin:24px 0 -14px;font-size:13px}
+.gaps{border:1px solid var(--warn);border-radius:10px;background:var(--box);padding:8px 16px 8px 34px;margin:0}
+.gaps li{padding:7px 0}
+.gaps summary{color:var(--accent);font-size:13px}

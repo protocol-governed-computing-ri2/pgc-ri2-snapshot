@@ -20,6 +20,7 @@ use pgc_ri2_snapshot_format::Value;
 use pgc_ri2_snapshot_inspector::access::{same_token, UNIDENTIFIED};
 use pgc_ri2_snapshot_inspector::{canonical_text, map, pretty, Inputs, Snapshot};
 
+mod authorization;
 mod rules;
 mod kind_index;
 mod explorer;
@@ -74,10 +75,8 @@ fn listen(site: Site, port: u16, token: Option<String>, evidence: &Path, open: b
         }
         println!("serving {label} at {url}");
     }
-    for stream in listener.incoming() {
-        if let Ok(stream) = stream {
-            let _ = handle(&site, stream, token.as_deref(), evidence);
-        }
+    for stream in listener.incoming().flatten() {
+        let _ = handle(&site, stream, token.as_deref(), evidence);
     }
     0
 }
@@ -250,6 +249,7 @@ fn route(snap: &Snapshot, target: &str, principal: &str, evidence: &Path, scoped
         "/kinds" => page.kinds(),
         "/kind-index" => page.kind_index(query),
         "/operations" => page.operations("."),
+        "/authorization" => page.authorization(query),
         "/rules" | "/patterns" => page.rules(query, path == "/patterns"),
         "/profile" => page.profile(),
         "/members" => page.members(scoped),
@@ -370,7 +370,7 @@ fn layout(title: &str, body: &str, page: Option<(&str, &Snapshot, &str, bool)>) 
             nav.push_str(&format!(r#"<a href="/family/{}/rules">Family rules</a>"#, snap.identity));
         }
     }
-    for (path, label) in [("/", "Snapshot"), ("/kinds", "Kinds map"), ("/kind-index", "Kind index"), ("/operations", "Atoms"),
+    for (path, label) in [("/", "Snapshot"), ("/kinds", "Kinds map"), ("/kind-index", "Kind index"), ("/authorization", "Authorization"), ("/operations", "Workflows"),
                           ("/rules", "Rules"), ("/patterns", "Patterns"), ("/profile", "Profile"), ("/members", "Members")] {
         let current = if page.is_some_and(|(p, _, _, _)| p == path) { " aria-current=page" } else { "" };
         nav.push_str(&format!(r#"<a href=".{path}"{current}>{label}</a>"#));
@@ -442,7 +442,25 @@ impl Page<'_> {
             let ids = v.map(|l| l.strs()).unwrap_or_default();
             if ids.is_empty() { "<span class=muted>—</span>".to_string() } else { ids.iter().map(|i| short(i)).collect::<Vec<_>>().join("<br>") }
         };
-        let mut body = String::from("<p class=muted>Each row is one atom, grouped under the subdomain that owns it, and found from its workflow by reference: the ingress and egress it names, the contracts its steps go through, the capabilities that realize them, their bindings and the events it announces. A dash is an absence the ledger decided; under each heading are the ledger questions that decide that column. Law N1 makes each name mirror the reference behind it.</p>");
+        // Keep admission separate from realization. Only follow declared reads.
+        let mut starts = BTreeMap::<String, String>::new();
+        if !systems.is_empty() && self.vocabulary()?.get("vocabulary").is_some_and(|v|
+            v.list().iter().any(|e| authored(e) && e.str_at(&["kind"]) == Some("grant_set"))) {
+            for id in self.identities("grant_set")? {
+                let answer = self.artifact_read(&id)?;
+                let wf = answer.str_at(&["declaration", "workflow"]).ok_or("Grant set missing workflow")?;
+                let grants = answer.at(&["declaration", "grants"]).ok_or("Missing grants")?.list();
+                let section = starts.entry(wf.to_owned()).or_default();
+                section.push_str(&format!("<details><summary>Start paths ({})</summary>{}", grants.len(), short(&id)));
+                for g in grants {
+                    let name = esc(g.str_at(&["grant"]).unwrap_or(""));
+                    let reason = esc(g.str_at(&["reason"]).unwrap_or(""));
+                    section.push_str(&format!("<p><b>{name}</b> · {reason}</p><pre>{}</pre>", esc(&pretty(g))));
+                }
+                section.push_str("</details>");
+            }
+        }
+        let mut body = String::from("<p class=muted>Each row shows one atomic workflow under its owning subdomain. Follow its references to ingress, egress, step contracts, components and announced events. Expand Start paths under a workflow to see its grants, or open <a href='./authorization'>Authorization</a> to start from the people. Realization shows the bindings of components. A dash means no reference was returned in this seal. Law N1 makes each name mirror the reference behind it.</p>");
         if systems.is_empty() {
             body.push_str("<p>This snapshot holds no workflow.</p>");
         }
@@ -452,7 +470,7 @@ impl Page<'_> {
             let head = |label: &str, column: &str| format!("<th>{label}<br><span class=muted>{}</span></th>",
                 esc(&a.at(&["decided_by", column]).map(|l| l.strs().join(", ")).unwrap_or_default()));
             body.push_str(&format!("<h2>{}</h2>", esc(&sys)));
-            // one table per subdomain, in the order the atoms first name them (design 2b)
+            // one table per subdomain, in the order the workflows first name them (design 2b)
             let mut subdomains: Vec<String> = Vec::new();
             for r in &rows {
                 let sd = r.str_at(&["subdomain"]).unwrap_or("").to_string();
@@ -465,23 +483,33 @@ impl Page<'_> {
                 let title = if sd.is_empty() { "<span class=muted>no subdomain</span>".to_string() } else { format!("Subdomain {}", short(sd)) };
                 let count = rows.iter().filter(|r| r.str_at(&["subdomain"]).unwrap_or("") == sd).count();
                 let total = rows.len();
-                body.push_str(&format!("<h3>{title} <span class=muted>· {count} of {total} workflows</span></h3><table><tr>{}{}{}{}{}{}{}<th>Reads</th></tr>",
+                body.push_str(&format!("<h3>{title} <span class=muted>· {count} of {total} workflows</span></h3><table><tr>{}{}{}{}{}{}{}<th>Reads</th><th>Changes</th></tr>",
                     head("Workflow", "workflow"), head("Ingress", "ingress"), head("Egress", "egress"),
-                    head("Steps", "steps"), head("Capabilities", "capabilities"), head("Bindings", "bindings"), head("Events", "announces")));
+                    head("Steps", "steps"), head("Components", "capabilities"), head("Realization", "bindings"), head("Events", "announces")));
                 for r in rows.iter().filter(|r| r.str_at(&["subdomain"]).unwrap_or("") == sd) {
                     for f in ["steps", "capabilities"] {
                         for i in r.get(f).map(|l| l.strs()).unwrap_or_default() {
                             *seen.entry(i.to_string()).or_default() += 1;
                         }
                     }
+                    let wf = r.str_at(&["workflow"]).ok_or("Missing workflow")?;
+                    let declaration = self.artifact_read(wf)?;
+                    let changes = declaration.at(&["declaration", "intent", "affects"])
+                        .map(Value::list).unwrap_or_default().iter()
+                        .filter_map(|change| change.str_at(&["target"])).map(short)
+                        .collect::<Vec<_>>();
+                    let changes = if changes.is_empty() { "—".to_string() } else { changes.join("<br>") };
                     let across = r.get("reads_across").map(|l| l.strs()).unwrap_or_default();
                     let reads = r.get("reads").map(|l| l.strs()).unwrap_or_default();
                     let reads_cell = if reads.is_empty() { "<span class=muted>—</span>".to_string() } else {
                         reads.iter().map(|i| if across.contains(i) { format!("{} <span class=muted>across subdomains</span>", short(i)) } else { short(i) }).collect::<Vec<_>>().join("<br>")
                     };
                     body.push_str(&format!(
-                        "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
-                        short(r.str_at(&["workflow"]).unwrap_or("")),
+                        "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{changes}</td></tr>",
+                        {
+                            let paths = starts.get(wf).map(String::as_str).unwrap_or("<small>No grant set in this view</small>");
+                            format!("{}{paths}", short(wf))
+                        },
                         cell(r.get("ingress")), cell(r.get("egress")), cell(r.get("steps")), cell(r.get("capabilities")),
                         cell(r.get("bindings")), cell(r.get("announces")), reads_cell
                     ));
@@ -492,12 +520,26 @@ impl Page<'_> {
             if !shared.is_empty() {
                 body.push_str(&format!("<p>Shared by several operations: {}</p>", shared.join(", ")));
             }
-            let unreached: Vec<String> = a.get("unreached").map(|l| l.strs().into_iter().map(|i| short(i)).collect()).unwrap_or_default();
+            let unreached: Vec<String> = a.get("unreached").map(|l| l.strs().into_iter().map(short).collect()).unwrap_or_default();
             if !unreached.is_empty() {
                 body.push_str(&format!("<p>Reached by no workflow: {}</p>", unreached.join(", ")));
             }
         }
-        Ok(("Atoms".into(), body))
+        Ok(("Workflows".into(), body))
+    }
+
+    /// Who may do what: the people of this seal's domains, or the people who decide its rules.
+    fn authorization(&mut self, query: &str) -> Result<(String, String), String> {
+        let governance = authorization::governance(query);
+        let mut gaps = authorization::Gaps::default();
+        let content = if governance {
+            let mut view = authorization::Deciders::default();
+            self.deciders(".", &mut view)?;
+            view.render(&mut gaps)
+        } else {
+            self.people(".", &mut gaps)?
+        };
+        Ok(("Authorization".into(), authorization::heading("./authorization", governance, &gaps) + &content + &gaps.render()))
     }
 
     fn snapshot_self(&mut self) -> Result<Value, String> {
@@ -560,7 +602,7 @@ impl Page<'_> {
             }
         }
         let cats: Vec<String> = categories.iter().filter_map(|c| c.str_at(&["category"]).map(String::from)).collect();
-        let (label_w, col_w, box_h, gap, head_h) = (120, 240, 26, 6, 34);
+        let (label_w, col_w, box_h, gap, head_h) = (180, 240, 26, 6, 34);
         let mut rows_h = Vec::new();
         for c in &cats {
             let most = lanes.iter().map(|l| entries.iter().filter(|e| lane(e) == **l && e.str_at(&["category"]) == Some(c)).count()).max().unwrap_or(0);
