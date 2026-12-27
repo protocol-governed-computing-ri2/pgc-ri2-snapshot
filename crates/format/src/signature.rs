@@ -122,6 +122,29 @@ pub fn operator_key(base: &Path, platform: &str) -> Result<String, String> {
     Ok(made)
 }
 
+/// The Ed25519 key pair in the file `key`, as its private seed and its public bytes, made there when the file is missing. The
+/// public half sits beside it, in a `.pub` file. A member proves with it who it is to a member on
+/// another node.
+pub fn key_pair(key: &Path) -> Result<([u8; 32], [u8; 32]), String> {
+    if !key.exists() {
+        keygen(key)?;
+    }
+    let pair = signing_key(key)?;
+    let public = key.with_extension("pub");
+    if !public.exists() {
+        std::fs::write(&public, format!("{}\n", hex(pair.verifying_key().as_bytes()))).map_err(|e| format!("{}: {e}", public.display()))?;
+    }
+    if public_bytes(&public)? != pair.verifying_key().to_bytes() {
+        return Err(format!("{} is not the public half of {}", public.display(), key.display()));
+    }
+    Ok((pair.to_bytes(), pair.verifying_key().to_bytes()))
+}
+
+/// The 32 bytes a public key file holds.
+pub fn public_bytes(pub_file: &Path) -> Result<[u8; 32], String> {
+    unhex::<32>(&read_public(pub_file)?, "the public key")
+}
+
 /// Make a new private key in `key`, which only its owner may read. Refuse to replace one.
 fn keygen(key: &Path) -> Result<(), String> {
     let mut seed = [0u8; 32];
@@ -137,8 +160,8 @@ fn keygen(key: &Path) -> Result<(), String> {
 }
 
 fn signing_key(key_file: &Path) -> Result<SigningKey, String> {
-    let text = std::fs::read_to_string(key_file).map_err(|e| format!("the operator key {}: {e}", key_file.display()))?;
-    Ok(SigningKey::from_bytes(&unhex::<32>(&text, "the operator key")?))
+    let text = std::fs::read_to_string(key_file).map_err(|e| format!("the private key {}: {e}", key_file.display()))?;
+    Ok(SigningKey::from_bytes(&unhex::<32>(&text, "the private key")?))
 }
 
 /// The public key of an operator key file.

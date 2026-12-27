@@ -154,6 +154,8 @@ impl Snapshot {
             (Ok(_), Some(_)) => ("refused_by_rule", vec![result(&rule_standing, true), result(&rule_answer, false)], vec![rule_standing, rule_answer]),
             (Ok(_), None) => ("admitted", vec![result(&rule_standing, true), result(&rule_answer, true)], vec![rule_standing, rule_answer]),
         };
+        // a reader without standing leaves the closure without a prerequisite, and the record names it (EN-8)
+        let missing = standing.as_ref().err().map(|why| ("missing", map(vec![("prerequisite", s(&format!("{}#read_surface.readers", self.claimed))), ("basis", s(why))])));
         Ok(map(vec![
             ("determinative", map(vec![
                 ("record_type", s("read")),
@@ -168,7 +170,7 @@ impl Snapshot {
                 ("captured_inputs", Value::List(Vec::new())),
                 ("principal", s(principal)),
                 ("standing_ref", s(standing.as_deref().unwrap_or("none"))),
-            ])),
+            ].into_iter().chain(missing).collect())),
             ("observational", map(vec![
                 ("occurred_at", s(&now_utc())),
                 ("duration", s(&format!("{}ms", started.elapsed().as_millis()))),
