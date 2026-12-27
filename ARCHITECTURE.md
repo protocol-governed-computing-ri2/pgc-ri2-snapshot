@@ -100,8 +100,8 @@ gives the same identity. `--trace <identity>...` verifies once, then reads each 
 finds each question in the packaged ledger and the entry that confirmed each answer in the packaged
 decision log, each by the identity its header declares. `--view <identity>...` prints the reading
 view of each artifact, written from its leaf alone; `--view <name>` does the same on a sealed snapshot,
-as a read that leaves a record. The package holds no views (D63). The design is
-`pgc-ri2-transformation/design/4d_design_release_package.md`.
+as a read that leaves a record. The package holds no views (D63). `SPECIFICATION.md` §7
+fixes what it holds.
 
 ## 6. One condition language, two readers
 
@@ -202,6 +202,5 @@ must fail at the check it targets.
 
 ## 12. Where the architecture is explained
 
-- `SPECIFICATION.md`: the bytes, for anyone writing a second checker.
-- `pgc-ri2-transformation/design/4c_design_condition_language.md`: the condition language.
-- `pgc-ri2-transformation/design/DESIGN.md`: the snapshot in the spine.
+- `SPECIFICATION.md`: the bytes, the condition language (§6) and the release package (§7), for anyone writing a second checker.
+- `.github/ARCHITECTURE.md`: how the repositories build a snapshot and run it.
