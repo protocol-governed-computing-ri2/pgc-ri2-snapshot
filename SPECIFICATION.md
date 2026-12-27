@@ -110,7 +110,7 @@ The root is the snapshot's self-description (SN-5, SN-6). It is a mapping in can
 | Key | Holds |
 |---|---|
 | `format` | `pgc-ri2-snapshot-v1` |
-| `name` | The seal's name (§3.5), such as `web_shop.0@local_unsigned.0:policy` |
+| `name` | The seal's name (§3.5), such as `web_shop.0@signed_federated.0:policy` |
 | `claimed_profile` | The identity of the platform profile the snapshot claims |
 | `provenance` | `{proposal, baseline, baseline_name, proposed_by, seals}`, from the proposal. `baseline` is the identity of the snapshot the seal builds on, and `baseline_name` its name, or `none` for the first. `seals` lists each part the seal changed, as `<member>.<part>` |
 | `members` | One `{member, parts}` per system, sorted by member. `parts` holds one `{part, digest, leaves}` per part the member holds, in the order `policy`, `behavior`, `binding`, `manifest` |
@@ -175,7 +175,7 @@ its store; a release package carries its chain and its own names index, so it st
 
 `<KIND>` is the artifact's kind in capitals, so the leaves of one kind sit together. For example,
 the leaf of `platform::PPCN_SNAPSHOT`, a `platform_constitution`, sealed by the genesis of
-`local_unsigned.0`, is `artifacts/platform/PLATFORM_CONSTITUTION/PPCN_SNAPSHOT/0.json`. A namespace and a kind hold
+`signed_federated.0`, is `artifacts/platform/PLATFORM_CONSTITUTION/PPCN_SNAPSHOT/0.json`. A namespace and a kind hold
 lowercase letters, digits and underscores, and a name holds capitals, digits and underscores, so no
 path can leave the folder.
 
@@ -201,18 +201,18 @@ and an artifact's folder that keeps no version any more.
 `<platform>.<n>` for a platform, or `<domain>.<m>@<platform>.<n>` for a domain on a platform. A
 platform number counts that platform's releases. A domain number is the change request the release
 builds: `0` for the full ledger, `n` for `CR_n`. A seal's name adds the part it seals:
-`local_unsigned.0:policy`, `web_shop.0@local_unsigned.0:binding`. A proposal names its release, and each seal adds the
+`signed_federated.0:policy`, `web_shop.0@signed_federated.0:binding`. A proposal names its release, and each seal adds the
 first part it changes.
 
 **Each child of a platform release's folder holds one system.** `genesis/` holds the platform's
 own, and `<domain>/` each domain's, with every release of it. So no domain may be named `genesis`.
 A seal's folder is its system's folder, then `releases/<m>/<part>/`, where `<m>` is the number of
-its release name: `local_unsigned.0:policy` sits in `local_unsigned.0/genesis/releases/0/policy/`, and
-`web_shop.3@local_unsigned.1:binding` in `local_unsigned.1/web_shop/releases/3/binding/`.
+its release name: `signed_federated.0:policy` sits in `signed_federated.0/genesis/releases/0/policy/`, and
+`web_shop.3@signed_federated.1:binding` in `signed_federated.1/web_shop/releases/3/binding/`.
 
 **Federations sit beside the platforms, in `federations/`.** A federation's members may stand on
 several platforms, so no platform folder holds it. A manifest's name gives the federation's release
-and the platform whose policy judged it: `regression_suite.0@local_unsigned.0:manifest` sits in
+and the platform whose policy judged it: `regression_suite.0@signed_federated.0:manifest` sits in
 `federations/regression_suite/releases/0/manifest/`. Its chain reaches the genesis it sealed against,
 so acceptance reads its platform leaves in the genesis folder.
 
@@ -270,6 +270,11 @@ runs anything.
 - **How a verifier checks it.** The verifier names the public key it trusts. It refuses a snapshot
   with no signature, a signature over another identity, a signature by another key, and a signature
   that does not hold.
-- **The private key.** It stays in a file of its own, outside every snapshot, ledger and record.
+- **Where each key lives.** The private key sits in `signer/<platform>.key`, in the folder that holds
+  the store. The public key a node trusts sits in `data/keys/<platform>.pub`, in the same folder. A
+  node looks there and nowhere else. `--trust <public key file>` names another key. A node with no trusted
+  key refuses the snapshot, and never takes the key from the signature itself.
+- **The private key.** It stays outside every snapshot, ledger, record and release package, and outside `data/`,
+  the folder a worker reads.
   Ed25519 signs deterministically, so signing a snapshot again with the same key gives the same
   bytes. A new key needs no new profile, and leaves every snapshot identity as it was.

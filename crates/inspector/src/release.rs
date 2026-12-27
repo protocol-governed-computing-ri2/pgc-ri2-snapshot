@@ -11,7 +11,10 @@
 //!    such as a Finder file, is ignored, as acceptance ignores it.
 //! 4. **Snapshots.** Each snapshot passes acceptance checks 1 to 5. The chain from `head` through
 //!    each root's `baseline` reaches every snapshot, and only those.
-//! 5. **Changed.** A first release lists every artifact of its head. A later release names its
+//! 5. **Signatures.** Where the claimed profile asks for a signed snapshot, each snapshot carries the
+//!    operator's signature, and one key signed them all. `--trust <public key file>` names the key the
+//!    reader trusts. With none, the verifier prints the key, for the reader to compare.
+//! 6. **Changed.** A first release lists every artifact of its head. A later release names its
 //!    predecessor's head, which must lie on its own chain, and lists each artifact whose leaf
 //!    differs between the two heads (RP14).
 //!
@@ -20,10 +23,10 @@
 //! The verifier accepts a listed member that is absent only when `withheld.json` names it, and only
 //! under `requirements/`. Every member it holds must still match its digest.
 //!
-//! 6. **Attestations.** The package attests at least one runtime (P6). Each attestation is named by
+//! 7. **Attestations.** The package attests at least one runtime (P6). Each attestation is named by
 //!    its runtime's digest, names the head, and names a run record the package holds. That record
 //!    ran against the head and found what the attestation says.
-//! 7. **Predecessor.** A later release needs its predecessor's package beside it, in a folder named
+//! 8. **Predecessor.** A later release needs its predecessor's package beside it, in a folder named
 //!    by the predecessor's identity. The verifier verifies that package first, and so the whole
 //!    chain back to the first release. The predecessor releases the same system, and its head is
 //!    the head this release names. So altering any past release breaks every release after it (P5).
@@ -31,7 +34,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use pgc_ri2_snapshot_format::{accept, canonical_value, digest, from_canonical, names, Value};
+use pgc_ri2_snapshot_format::{accept, canonical_value, digest, from_canonical, names, signature, Value};
 
 /// The format a package root declares.
 pub const FORMAT: &str = "pgc-ri2-release-v0";
@@ -60,8 +63,14 @@ fn str_of<'a>(v: &'a Value, key: &str, check: &str) -> Result<&'a str, String> {
     v.get(key).and_then(Value::as_str).ok_or(format!("{check}: the root has no {key}"))
 }
 
-/// Verify the package in `dir`. Gives the line to print, or the check that refused and why.
+/// Verify the package in `dir`, trusting whichever key its signatures name.
 pub fn verify(dir: &Path) -> Result<String, String> {
+    verify_by(dir, None)
+}
+
+/// Verify the package in `dir` against the operator's public key the reader trusts, when they name
+/// one. Gives the line to print, or the check that refused and why.
+pub fn verify_by(dir: &Path, trusted: Option<&str>) -> Result<String, String> {
     let dir = dir.canonicalize().map_err(|e| format!("identity: {}: {e}", dir.display()))?;
 
     // 1. identity
@@ -132,8 +141,11 @@ pub fn verify(dir: &Path) -> Result<String, String> {
     let store = dir.join("snapshots");
     let snaps: BTreeSet<String> = names::read_index(&store).map_err(|e| format!("snapshots: {e}"))?.into_values().collect();
     let at_of = |id: &str| names::locate(&store, id).map_err(|e| format!("snapshots: {e}"));
+    let mut signed = Vec::new();
     for s in &snaps {
-        accept::check(&at_of(s)?).map_err(|e| format!("snapshots: {s}: {e}"))?;
+        if signature::required(&accept::check(&at_of(s)?).map_err(|e| format!("snapshots: {s}: {e}"))?.profile) {
+            signed.push(s);
+        }
     }
     let head = str_of(&root, "head", "snapshots")?.to_string();
     // The release carries its name, and its head is a seal of that release (D42).
@@ -155,7 +167,20 @@ pub fn verify(dir: &Path) -> Result<String, String> {
         return Err(format!("snapshots: {off} is not on the chain from the head"));
     }
 
-    // 5. changed
+    // 5. signatures
+    let mut key = trusted.map(String::from);
+    for s in &signed {
+        let at = at_of(s)?;
+        let by = match &key {
+            Some(k) => k.clone(),
+            None => signature::named_key(&at).map_err(|e| format!("signatures: {s}: {e}"))?,
+        };
+        signature::verify(&at, &by).map_err(|e| format!("signatures: {s}: {e}"))?;
+        key = Some(by);
+    }
+    let signed_by = if signed.is_empty() { String::new() } else { format!(", signed by {}", key.as_deref().unwrap_or("")) };
+
+    // 6. changed
     let leaves = |at: &str| -> Result<std::collections::BTreeMap<String, String>, String> {
         let r = from_canonical(&std::fs::read(at_of(at)?.join("root.json")).map_err(|e| e.to_string())?).map_err(|r| r.0)?;
         Ok(pgc_ri2_snapshot_format::listed(&r)?.iter()
@@ -183,7 +208,7 @@ pub fn verify(dir: &Path) -> Result<String, String> {
         }
     }
 
-    // 6. attestations
+    // 7. attestations
     let attested: Vec<&String> = listed.iter().filter(|p| p.starts_with("attestations/")).collect();
     if attested.is_empty() {
         return Err("attestations: the package attests no runtime".into());
@@ -213,14 +238,14 @@ pub fn verify(dir: &Path) -> Result<String, String> {
         }
     }
 
-    // 7. predecessor: the package beside this one, verified first, so the whole chain holds
+    // 8. predecessor: the package beside this one, verified first, so the whole chain holds
     let mut after = String::new();
     if predecessor != "none" {
         let beside = dir.parent().map(|p| p.join(&predecessor)).ok_or("predecessor: the package has no folder beside it")?;
         if !beside.is_dir() {
             return Err(format!("predecessor: the release {predecessor} is not beside this package"));
         }
-        verify(&beside).map_err(|e| format!("predecessor: {predecessor}: {e}"))?;
+        verify_by(&beside, trusted).map_err(|e| format!("predecessor: {predecessor}: {e}"))?;
         let before = from_canonical(&read(&beside, "release.json")?).map_err(|r| r.0)?;
         if before.get("system") != root.get("system") {
             return Err(format!("predecessor: {predecessor} releases another system"));
@@ -232,7 +257,7 @@ pub fn verify(dir: &Path) -> Result<String, String> {
     }
 
     let public = if withheld.is_empty() { String::new() } else { format!(", a public copy that withholds {}", withheld.len()) };
-    Ok(format!("verified release {id}: {} members, {} snapshots, {} runtime attested{public}, head {head}{after}", listed.len(), snaps.len(), attested.len()))
+    Ok(format!("verified release {id}: {} members, {} snapshots, {} runtime attested{signed_by}{public}, head {head}{after}", listed.len(), snaps.len(), attested.len()))
 }
 
 /// The requirement files the root lists, by path and text.

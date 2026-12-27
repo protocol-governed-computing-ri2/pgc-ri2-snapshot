@@ -9,6 +9,11 @@
 //! The private key stays in a file of its own, outside every snapshot, ledger and record. A verifier
 //! names the public key it trusts, as a reader names the certificate it trusts. So a new key needs
 //! no new profile, and the same snapshot identity holds whichever operator signs it.
+//!
+//! **Each key has one fixed place beside the store, so nobody types it.** The signer role's folder,
+//! `<beside the store>/signer/<platform>.key`, holds the private key. The worker role's data folder,
+//! `<beside the store>/data/keys/<platform>.pub`, holds the public key each node trusts. The two
+//! folders stay apart, so the folder a worker is given never holds the signing key.
 
 use std::path::{Path, PathBuf};
 
@@ -46,29 +51,89 @@ pub fn path_of(dir: &Path) -> Result<PathBuf, String> {
     Ok(store.join("signatures").join(format!("{id}.json")))
 }
 
-/// Make a new operator key: `<base>.key` holds the private key and only its owner may read it,
-/// `<base>.pub` the public key. Refuse to replace a key that exists. Give the public key.
-pub fn keygen(base: &Path) -> Result<String, String> {
-    let (key, public) = (base.with_extension("key"), base.with_extension("pub"));
-    if key.exists() || public.exists() {
-        return Err(format!("{} already holds an operator key", key.display()));
+/// The platform a profile's identity names: `signed_federated` for `platform::PPNP_SIGNED_FEDERATED`.
+fn platform_of(profile: &str) -> Result<String, String> {
+    profile.strip_prefix("platform::PPNP_").map(str::to_lowercase).ok_or_else(|| format!("{profile} names no platform profile"))
+}
+
+/// The folder that holds a store, by the store's path alone.
+fn beside(store: &Path) -> PathBuf {
+    if store.as_os_str().is_empty() || store == Path::new(".") {
+        return PathBuf::from("..");
     }
+    match store.parent() {
+        Some(p) if p.as_os_str().is_empty() => PathBuf::from("."),
+        Some(p) => p.to_path_buf(),
+        None => store.to_path_buf(),
+    }
+}
+
+/// Where the signer role keeps a platform's private key: its own folder, beside the store.
+pub fn signer_key(store: &Path, profile: &str) -> Result<PathBuf, String> {
+    Ok(beside(store).join("signer").join(format!("{}.key", platform_of(profile)?)))
+}
+
+/// Where a node finds the public key it trusts for a platform: its data folder, beside the store.
+pub fn trusted_key(store: &Path, profile: &str) -> Result<PathBuf, String> {
+    Ok(beside(store).join("data").join("keys").join(format!("{}.pub", platform_of(profile)?)))
+}
+
+/// The public key a node trusts for the snapshot in `dir`, from its fixed place beside the store.
+/// Refuse when the file is missing: a node never takes the key from the snapshot itself.
+pub fn trusted_beside(dir: &Path, profile: &str) -> Result<String, String> {
+    let at = trusted_key(&crate::names::placed(dir)?.2, profile)?;
+    if !at.is_file() {
+        return Err(format!("{profile} asks for a signed snapshot, and {} holds no trusted key: build the platform there, or give --trust <public key file>", at.display()));
+    }
+    read_public(&at)
+}
+
+/// The public key a snapshot's signature names. It proves nothing by itself: a verifier that trusts
+/// no key of its own reports it, so a person can compare it with the operator's.
+pub fn named_key(dir: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(path_of(dir)?).map_err(|_| "signature: the snapshot carries no signature, and its profile asks for one".to_string())?;
+    let sig = from_canonical(&bytes).map_err(|r| format!("signature: {}", r.0))?;
+    sig.get("key").and_then(Value::as_str).map(String::from).ok_or_else(|| "signature: no key".into())
+}
+
+/// Give a platform its operator key under `base`, the folder that holds the store: the private key in
+/// the signer role's folder, readable by its owner alone, and its public key where each node looks
+/// for the key it trusts. Make the private key the first time, and keep it every time after. Refuse to
+/// replace a trusted key that differs. Give the public key.
+pub fn operator_key(base: &Path, platform: &str) -> Result<String, String> {
+    if platform.is_empty() || !platform.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
+        return Err(format!("{platform} is no platform's name"));
+    }
+    let key = base.join("signer").join(format!("{platform}.key"));
+    let public = base.join("data").join("keys").join(format!("{platform}.pub"));
+    if !key.exists() {
+        keygen(&key)?;
+    }
+    let made = public_of(&key)?;
+    if public.exists() {
+        let held = read_public(&public)?;
+        if held != made {
+            return Err(format!("{} holds {held}, and the signer's key is {made}: the nodes trust another operator", public.display()));
+        }
+        return Ok(made);
+    }
+    std::fs::create_dir_all(public.parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::write(&public, format!("{made}\n")).map_err(|e| e.to_string())?;
+    Ok(made)
+}
+
+/// Make a new private key in `key`, which only its owner may read. Refuse to replace one.
+fn keygen(key: &Path) -> Result<(), String> {
     let mut seed = [0u8; 32];
     use std::io::Read;
     std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut seed)).map_err(|e| format!("no randomness: {e}"))?;
-    let signing = SigningKey::from_bytes(&seed);
-    let public_hex = hex(signing.verifying_key().as_bytes());
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     if let Some(parent) = key.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(|e| e.to_string())?;
     }
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&key).map_err(|e| e.to_string())?;
-        f.write_all(format!("{}\n", hex(&seed)).as_bytes()).map_err(|e| e.to_string())?;
-    }
-    std::fs::write(&public, format!("{public_hex}\n")).map_err(|e| e.to_string())?;
-    Ok(public_hex)
+    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(key).map_err(|e| format!("{}: {e}", key.display()))?;
+    f.write_all(format!("{}\n", hex(&seed)).as_bytes()).map_err(|e| e.to_string())
 }
 
 fn signing_key(key_file: &Path) -> Result<SigningKey, String> {
@@ -149,19 +214,26 @@ mod tests {
         let t = std::env::temp_dir().join(format!("pgc-sign-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&t);
         let dir = snapshot(&t.join("snapshots"));
-        let public = keygen(&t.join("keys/op")).unwrap();
-        assert!(keygen(&t.join("keys/op")).is_err());
+        let (op, profile) = (t.join("signer/local_unsigned.key"), "platform::PPNP_LOCAL_UNSIGNED");
+        assert!(trusted_beside(&dir, profile).unwrap_err().contains("holds no trusted key"));
+        let public = operator_key(&t, "local_unsigned").unwrap();
+        assert_eq!(operator_key(&t, "local_unsigned").unwrap(), public, "a second build keeps the key");
+        assert_eq!(trusted_beside(&dir, profile).unwrap(), public);
+        assert!(signer_key(&t.join("snapshots"), profile).unwrap().is_file() && keygen(&op).is_err());
         assert!(verify(&dir, &public).unwrap_err().contains("carries no signature"));
-        sign(&dir, &t.join("keys/op.key")).unwrap();
-        sign(&dir, &t.join("keys/op.key")).unwrap();
+        sign(&dir, &op).unwrap();
+        sign(&dir, &op).unwrap();
+        assert_eq!(named_key(&dir).unwrap(), public);
         verify(&dir, &public).unwrap();
-        let other = keygen(&t.join("keys/other")).unwrap();
+        let other = operator_key(&t.join("another"), "local_unsigned").unwrap();
         assert!(verify(&dir, &other).unwrap_err().contains("the verifier trusts"));
-        assert!(sign(&dir, &t.join("keys/other.key")).unwrap_err().contains("another key"));
+        assert!(sign(&dir, &t.join("another/signer/local_unsigned.key")).unwrap_err().contains("another key"));
         let at = path_of(&dir).unwrap();
         let forged = std::fs::read_to_string(&at).unwrap().replace(&public, &other);
         std::fs::write(&at, forged).unwrap();
         assert!(verify(&dir, &other).unwrap_err().contains("does not hold"));
+        std::fs::write(t.join("data/keys/local_unsigned.pub"), format!("{other}\n")).unwrap();
+        assert!(operator_key(&t, "local_unsigned").unwrap_err().contains("trust another operator"));
         std::fs::remove_dir_all(&t).unwrap();
     }
 }

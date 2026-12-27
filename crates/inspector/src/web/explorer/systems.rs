@@ -269,7 +269,7 @@ fn store_views() {
         page(&format!("/all/latest/{t}"));
     }
     let unused = page("/all/latest/kind-index?usage=Unused");
-    if store.seals.values().any(|s| s.snap.name == "web_contacts.1@local_unsigned.0:binding") {
+    if store.seals.values().any(|s| s.snap.name == "web_contacts.1@signed_federated.0:binding") {
         assert!(unused.contains("<code>DEEO</code>"));
         let workflows = page("/all/history/operations");
         assert!(workflows.contains("Start paths (4)") && workflows.contains("DEGS_FAIL_NOTICE"));

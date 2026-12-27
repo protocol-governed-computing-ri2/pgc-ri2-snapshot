@@ -32,7 +32,7 @@ const USAGE: &str = "usage: inspect <snapshot-dir> --evidence <dir> [--token <fi
        inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --view <leaf-name>
        inspect <snapshot-dir|store-dir> --evidence <dir> --token <file> --serve [--port <n>] [--open]
        inspect --new-token <file>
-       inspect --release <package> [--trace <identity>... | --view <identity>...]";
+       inspect --release <package> [--trust <public key file> | --trace <identity>... | --view <identity>...]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -86,8 +86,16 @@ fn run(a: &[&str]) -> i32 {
             Err(why) => refuse(&format!("release {package}: {why}")),
         };
     }
-    if let ["--release", package] = a {
-        return match release::verify(Path::new(package)) {
+    if let ["--release", package, trust @ ..] = a {
+        let trusted = match trust {
+            [] => Ok(None),
+            ["--trust", file] => pgc_ri2_snapshot_format::signature::read_public(Path::new(file)).map(Some),
+            _ => {
+                eprintln!("{USAGE}");
+                return 2;
+            }
+        };
+        return match trusted.and_then(|t| release::verify_by(Path::new(package), t.as_deref())) {
             Ok(line) => {
                 println!("{line}");
                 0
