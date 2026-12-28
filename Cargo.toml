@@ -1,0 +1,5 @@
+[workspace]
+# Three crates, so a later split moves one folder. The inspector and the condition language depend on
+# the format crate, and the format crate depends on nothing in this workspace.
+members = ["crates/format", "crates/inspector", "crates/conditions"]
+resolver = "3"
