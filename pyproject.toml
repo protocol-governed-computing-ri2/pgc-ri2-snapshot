@@ -1,0 +1,38 @@
+# tools/release/build_packages.py in pgc-ri2-transformation builds this package.
+# The build compiles the programs and puts them in python/pgc_ri2_snapshot/bin/, which Git ignores.
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pgc-ri2-snapshot"
+version = "12.0.0"
+description = "RI-2 inspector: answers the reads a sealed snapshot declares"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "THIRD_PARTY.txt"]
+authors = [{ name = "Bhash Ganti", email = "bachipeachy@gmail.com" }]
+keywords = ["protocol-governed-computing", "pgc", "snapshot", "inspector"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Rust",
+  "Operating System :: MacOS :: MacOS X",
+]
+
+[project.scripts]
+pgc-ri2-inspect = "pgc_ri2_snapshot:inspect"
+
+[project.urls]
+Homepage = "https://omnibachi.org/"
+Repository = "https://github.com/protocol-governed-computing-ri2/pgc-ri2-snapshot"
+Standard = "https://doi.org/10.5281/zenodo.25702150"
+
+[tool.setuptools]
+packages = ["pgc_ri2_snapshot"]
+package-dir = { "" = "python" }
+
+[tool.setuptools.package-data]
+pgc_ri2_snapshot = ["bin/*"]
