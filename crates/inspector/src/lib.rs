@@ -574,11 +574,15 @@ impl Snapshot {
             }
             if mentions(det, id) {
                 let field = |k: &str| det.get(k).cloned().unwrap_or(s(""));
+                // A role change names its subject as `<snapshot>#<role>`. The read answers with an
+                // identity, so it gives the snapshot, and the record keeps the role.
+                let subject = det.str_at(&["subject_ref"]).unwrap_or("");
+                let subject = subject.split_once('#').map_or(subject, |(identity, _)| identity);
                 found.push(map(vec![
                     ("record_type", field("record_type")),
                     ("consequence", field("consequence")),
                     ("governing_ref", field("governing_ref")),
-                    ("subject_ref", field("subject_ref")),
+                    ("subject_ref", s(subject)),
                 ]));
             }
         }
