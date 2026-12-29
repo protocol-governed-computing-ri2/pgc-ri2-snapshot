@@ -376,7 +376,7 @@ question, and the ledger checker (`tools/ledger/check_ledger.py`) checks it befo
 - **One evaluator.** The run-case generator evaluates a domain rule against its cases, and the runtime
   evaluates it against each request. Construction and the runtime share one evaluator,
   `pgc-ri2-conditions` in `pgc-ri2-snapshot/crates/conditions` (D25). It is a door of the platform, with
-  a realization binding of its own, and it realizes every check contract (D169).
+  a realization binding of its own, and it realizes every check step (D169).
 
 ### 6.7 The shared cases
 

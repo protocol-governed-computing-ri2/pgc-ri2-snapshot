@@ -444,16 +444,20 @@ impl Page<'_> {
         };
         // Keep admission separate from realization. Only follow declared reads.
         let start_paths = |declaration: &Value| {
-            let paths = declaration.at(&["declaration", "starts"]).map(Value::list).unwrap_or_default();
-            let mut section = format!("<details><summary>Start paths ({})</summary>", paths.len());
-            for p in paths {
-                let name = esc(p.str_at(&["path"]).unwrap_or(""));
-                let reason = esc(p.str_at(&["reason"]).unwrap_or(""));
-                section.push_str(&format!("<p><b>{name}</b> · {reason}</p><pre>{}</pre>", esc(&pretty(p))));
+            let of = |code: &str| declaration.at(&["declaration", code]).map(Value::list).unwrap_or_default();
+            let mut section = format!("<details><summary>Start paths ({})</summary>", of("TI").len());
+            for p in of("TI") {
+                let name = p.str_at(&["path"]).unwrap_or("");
+                let grant = of("GS").iter().find(|g| g.str_at(&["path"]) == Some(name));
+                let reason = grant.and_then(|g| g.str_at(&["reason"])).unwrap_or("");
+                section.push_str(&format!("<p><b>{}</b> · {}</p>", esc(name), esc(reason)));
+                for (code, entry) in [("TI", Some(p)), ("GS", grant)] {
+                    section.push_str(&entry.map(|e| format!("<pre>{code} {}</pre>", esc(&pretty(e)))).unwrap_or_default());
+                }
             }
             section + "</details>"
         };
-        let mut body = String::from("<p class=muted>Each row shows one atomic workflow under its owning subdomain, and the event it announces. Follow its references to step contracts, components and bindings. Expand Start paths under a workflow to see its grants, or open <a href='./authorization'>Authorization</a> to start from the people. Realization shows the bindings of components. A dash means no reference was returned in this seal. Law N1 makes each name mirror the reference behind it.</p>");
+        let mut body = String::from("<p class=muted>Each row shows one atomic workflow under its owning subdomain, and the event it announces. Follow its references to the components its steps call and to their bindings. Expand Start paths under a workflow to see each path and its grant, or open <a href='./authorization'>Authorization</a> to start from the people. Realization shows the bindings of components. A dash means no reference was returned in this seal. Law N1 names each binding after the component it binds.</p>");
         if systems.is_empty() {
             body.push_str("<p>This snapshot holds no workflow.</p>");
         }
@@ -476,14 +480,12 @@ impl Page<'_> {
                 let title = if sd.is_empty() { "<span class=muted>no subdomain</span>".to_string() } else { format!("Subdomain {}", short(sd)) };
                 let count = rows.iter().filter(|r| r.str_at(&["subdomain"]).unwrap_or("") == sd).count();
                 let total = rows.len();
-                body.push_str(&format!("<h3>{title} <span class=muted>· {count} of {total} workflows</span></h3><table><tr>{}{}{}{}<th>Event</th><th>Reads</th><th>Changes</th></tr>",
-                    head("Workflow", "workflow"), head("Steps", "steps"), head("Components", "capabilities"), head("Realization", "bindings")));
+                body.push_str(&format!("<h3>{title} <span class=muted>· {count} of {total} workflows</span></h3><table><tr>{}{}{}<th>Event</th><th>Reads</th><th>Changes</th></tr>",
+                    head("Workflow", "workflow"), head("Steps", "steps"), head("Realization", "bindings")));
                 for r in rows.iter().filter(|r| r.str_at(&["subdomain"]).unwrap_or("") == sd) {
-                    for f in ["steps", "capabilities"] {
-                        // the platform's own evaluator runs every check, so it is no sharing of the domain's
-                        for i in r.get(f).map(|l| l.strs()).unwrap_or_default().into_iter().filter(|i| i.starts_with(&format!("{sys}::"))) {
-                            *seen.entry(i.to_string()).or_default() += 1;
-                        }
+                    // the platform's own evaluator runs every check, so it is no sharing of the domain's
+                    for i in r.get("steps").map(|l| l.strs()).unwrap_or_default().into_iter().filter(|i| i.starts_with(&format!("{sys}::"))) {
+                        *seen.entry(i.to_string()).or_default() += 1;
                     }
                     let wf = r.str_at(&["workflow"]).ok_or("Missing workflow")?;
                     let declaration = self.artifact_read(wf)?;
@@ -498,8 +500,8 @@ impl Page<'_> {
                         reads.iter().map(|i| if across.contains(i) { format!("{} <span class=muted>across subdomains</span>", short(i)) } else { short(i) }).collect::<Vec<_>>().join("<br>")
                     };
                     body.push_str(&format!(
-                        "<tr><td>{}{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{changes}</td></tr>",
-                        short(wf), start_paths(&declaration), cell(r.get("steps")), cell(r.get("capabilities")),
+                        "<tr><td>{}{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{changes}</td></tr>",
+                        short(wf), start_paths(&declaration), cell(r.get("steps")),
                         cell(r.get("bindings")), cell(r.get("announces")), reads_cell
                     ));
                 }
@@ -739,8 +741,8 @@ impl Page<'_> {
             for r in a.get("steps").map(Value::list).unwrap_or(&[]) {
                 let n = |k: &str| match r.get(k) { Some(Value::Int(i)) => i.to_string(), _ => String::new() };
                 body.push_str(&format!(
-                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}%</td></tr>",
-                    short(r.str_at(&["workflow"]).unwrap_or("")), short(r.str_at(&["step"]).unwrap_or("")), short(r.str_at(&["component"]).unwrap_or("")),
+                    "<tr><td>{}</td><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}%</td></tr>",
+                    short(r.str_at(&["workflow"]).unwrap_or("")), esc(r.str_at(&["step"]).unwrap_or("")), short(r.str_at(&["component"]).unwrap_or("")),
                     n("runs"), n("median"), n("p95"), n("max"), n("base"), n("per_record"), n("per_byte"), n("peak_percent")));
             }
             body.push_str("</table>");

@@ -27,6 +27,17 @@ fn field<'a>(v: &'a Value, key: &str) -> &'a str {
     v.str_at(&[key]).unwrap_or("")
 }
 
+/// The fields of `one`, then each field of `other` that `one` lacks.
+fn beside(one: &Value, other: Option<&Value>) -> Value {
+    let mut joined = one.as_map().cloned().unwrap_or_default();
+    for (k, v) in other.and_then(Value::as_map).map(|m| m.0.as_slice()).unwrap_or_default() {
+        if joined.get(k).is_none() {
+            joined.insert(k.clone(), v.clone());
+        }
+    }
+    Value::Map(joined)
+}
+
 fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value) {
     let list = |key| decl.get(key).map(Value::list).unwrap_or_default();
     let mut add = |category, key: &str, title: String, row: &Value, checks| {
@@ -54,20 +65,21 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
             add(group, &format!("Condition {}", i + 1), title.into(), c, vec![]);
         }
     }
-    // a workflow's start paths, each a grant with the reason the owner gives it: the command path names
-    // people and roles, and each other path a member, an event or a deadline
-    for g in list("starts") {
-        let name = format!("{}#grant/{}", id, field(g, "path"));
+    // a workflow's grants, each with the reason the owner gives it and beside the start path it admits: the
+    // command grant names people and roles, and each other path starts on a request, an event, a deadline or a reply
+    for g in list("GS") {
+        let path = list("TI").iter().find(|p| field(p, "path") == field(g, "path"));
         let group = [("command", "Command grants"), ("service", "Service grants"),
             ("event", "Event grants"), ("deadline", "Deadline grants"), ("reply", "Reply grants")]
-            .into_iter().find(|(key, _)| g.get(key).is_some()).map_or("Grants", |(_, label)| label);
-        add(group, &name, field(g, "reason").into(), g, vec![]);
+            .into_iter().find(|(key, _)| path.is_some_and(|p| p.get(key).is_some())).map_or("Grants", |(_, label)| label);
+        add(group, &format!("{}#GS/{}", id, field(g, "path")), field(g, "reason").into(), &beside(g, path), vec![]);
     }
     let op = decl.str_at(&["intent", "operation"]).unwrap_or("");
-    for (i, step) in list("steps").iter().enumerate() {
-        if step.get("guard").is_some() {
-            add("Workflow guards", op, format!("Step {} · {}", i + 1, field(step, "step")), step, vec![]);
-        }
+    // a workflow's guards, each beside the step it holds back
+    for g in list("GD") {
+        let at = list("ST").iter().position(|s| field(s, "step") == field(g, "step"));
+        let title = format!("Step {} · {}", at.map_or(0, |i| i + 1), field(g, "step"));
+        add("Workflow guards", op, title, &beside(g, at.map(|i| &list("ST")[i])), vec![]);
     }
     for sep in list("separations") {
         add("Separations", field(sep, "requirement"), field(sep, "says").into(), sep, vec![]);
@@ -79,12 +91,10 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
         add("Federation duties", field(duty, "concerns"), field(duty, "rule").into(), duty, vec![]);
     }
     for call in list("requests") {
-        let contract = field(call, "contract");
-        if kind == "manifest" {
-            add("Federation requests", field(call, "caller"), contract.into(), call, vec![]);
-        } else {
-            add("Workflow requests", op, contract.into(), call, vec![]);
-        }
+        add("Federation requests", field(call, "caller"), field(call, "contract").into(), call, vec![]);
+    }
+    for call in list("RQ") {
+        add("Workflow requests", op, field(call, "contract").into(), call, vec![]);
     }
 }
 
@@ -156,7 +166,12 @@ fn fields(html: &mut String, row: &Value) {
         ("reason", "Reason"),
         ("proof", "Proof"),
         ("path", "Start path"),
-        ("command", "Who may command it"),
+        ("actors", "Who may command it"),
+        ("needs", "Facts it needs"),
+        ("account", "Account"),
+        ("on_record", "Record check"),
+        ("from", "Member it admits"),
+        ("command", "Command"),
         ("service", "Service"),
         ("reply", "Reply"),
         ("event", "Event"),
@@ -166,7 +181,7 @@ fn fields(html: &mut String, row: &Value) {
         ("own_record", "Own record"),
         ("on", "Trigger"),
         ("record_type", "Record type"),
-        ("guard", "Guard"),
+        ("any_of", "Guard"),
         ("takes", "Inputs"),
         ("refuses_when", "Refusal condition"),
         ("condition", "Condition"),
@@ -183,7 +198,7 @@ fn fields(html: &mut String, row: &Value) {
         let Some(value) = row.get(key) else { continue };
         let text = value.as_str().map(str::to_owned).unwrap_or_else(|| pretty(value));
         let class = match key {
-            "check" | "when" | "guard" | "let" | "each" => "expression",
+            "check" | "when" | "any_of" | "let" | "each" => "expression",
             "says" | "refuses_with" => "message",
             _ => "value",
         };

@@ -454,9 +454,9 @@ mod tests {
             ("shared".into(), old),
         ]);
         let mut html = String::new();
-        compare(&mut html, ("before", &left), ("after", &right), &mut |id| Ok(vec![format!("grant/{id}")])).unwrap();
-        assert!(html.contains("<code>grant/updated</code>"));
-        assert!(!html.contains("grant/new") && !html.contains("grant/shared"), "only an artifact both seals hold differs in a part");
+        compare(&mut html, ("before", &left), ("after", &right), &mut |id| Ok(vec![format!("GS/{id}")])).unwrap();
+        assert!(html.contains("<code>GS/updated</code>"));
+        assert!(!html.contains("GS/new") && !html.contains("GS/shared"), "only an artifact both seals hold differs in a part");
         assert!(html.contains("1 added · 1 removed · 1 changed · 1 unchanged"));
         assert!(html.contains("/s/before/artifact/gone"));
         assert!(!html.contains("/s/after/artifact/gone"));

@@ -42,7 +42,7 @@ fn title(s: &str) -> String {
     c.next().map_or(String::new(), |first| words(&(first.to_uppercase().collect::<String>() + c.as_str())))
 }
 
-/// `web_shop::DPRT_ORDER` reads as `order`, and `web_shop::DBWF_PAY_ORDER#event/order_paid` as `order paid`.
+/// `web_shop::DPRT_ORDER` reads as `order`, and `web_shop::DBWF_PAY_ORDER#EV/order_paid` as `order paid`.
 fn noun(id: &str) -> String {
     if let Some((_, fragment)) = id.split_once('#') {
         return words(fragment.rsplit('/').next().unwrap_or(fragment));
@@ -153,17 +153,17 @@ fn verb_chip(verb: &str, on: bool, why: &str) -> String {
     }
 }
 
-/// The trigger of a grant that no person fires, in words.
-fn automatic(grant: &Value, base: &str) -> Option<String> {
-    if let Some(e) = grant.get("event") {
+/// The trigger of a start path that no person fires, in words.
+fn automatic(path: &Value, base: &str) -> Option<String> {
+    if let Some(e) = path.get("event") {
         let id = field(e, "event");
         return Some(format!("When {} happens", to(base, id, &noun(id))));
     }
-    if let Some(r) = grant.get("reply") {
+    if let Some(r) = path.get("reply") {
         let contract = field(r, "contract");
         return Some(format!("When {} answers {} with <i>{}</i>", words(owner(contract)), noun(contract), words(field(r, "outcome"))));
     }
-    let d = grant.get("deadline")?;
+    let d = path.get("deadline")?;
     let record = field(d, "record");
     Some(format!("When a {} stays <i>{}</i> too long", to(base, record, &noun(record)), words(field(d, "state"))))
 }
@@ -196,28 +196,29 @@ impl Page<'_> {
         for workflow in self.identities("atomic_workflow")? {
             let wf = self.artifact_read(&workflow)?.get("declaration").cloned().ok_or("Missing workflow")?;
             let operation = wf.str_at(&["intent", "operation"]).unwrap_or("").to_owned();
-            for grant in list(&wf, &["starts"]) {
+            for path in list(&wf, &["TI"]) {
+                let grant = list(&wf, &["GS"]).iter().find(|g| field(g, "path") == field(path, "path")).ok_or("Missing grant")?;
                 let mut limits = vec![];
                 let (mut who, mut needs, mut how) = (vec![], vec![], String::new());
-                if let Some(c) = grant.get("command") {
-                    who = strs(c, &["actors"]).into_iter().map(String::from).collect();
-                    needs = strs(c, &["needs"]).into_iter().map(String::from).collect();
+                if path.get("command").is_some() {
+                    who = strs(grant, &["actors"]).into_iter().map(String::from).collect();
+                    needs = strs(grant, &["needs"]).into_iter().map(String::from).collect();
                     how = "by asking".into();
-                    if let Some(a) = c.get("account") {
+                    if let Some(a) = grant.get("account") {
                         let record = field(a, "record_type");
                         let none = if field(a, "if_none") == "refuse" { "they need one first" } else { "they may start without one" };
                         limits.push(format!("Acts through their own {} record; {none}", to(base, record, &noun(record))));
                     }
-                } else if let Some(s) = grant.get("service") {
-                    who = vec![field(s, "from").to_owned()];
+                } else if let Some(s) = path.get("service") {
+                    who = vec![field(grant, "from").to_owned()];
                     how = format!("through {}", to(base, field(s, "contract"), &noun(field(s, "contract"))));
-                } else if let Some(text) = automatic(grant, base) {
+                } else if let Some(text) = automatic(path, base) {
                     how = text;
                 } else {
-                    gaps.add("A grant has a trigger that this view does not know.", to(base, &workflow, &esc(&workflow)));
+                    gaps.add("A start path has a trigger that this view does not know.", to(base, &workflow, &esc(&workflow)));
                 }
-                let (mut effects, mut guards) = (Vec::<Effect>::new(), vec![]);
-                for step in list(&wf, &["steps"]) {
+                let (mut effects, mut guards) = (Vec::<Effect>::new(), Vec::<Vec<Value>>::new());
+                for step in list(&wf, &["ST"]) {
                     if let Some(asked) = step.str_at(&["ask"]) {
                         limits.push(format!("Asks {} for {} on the way", words(owner(asked)), noun(asked)));
                     }
@@ -245,10 +246,8 @@ impl Page<'_> {
                     if !effects.iter().any(|e| e.verb == verb && e.record == record) {
                         effects.push(Effect { verb, record, says });
                     }
-                    if !list(step, &["guard"]).is_empty() {
-                        guards.push(list(step, &["guard"]).to_vec());
-                    }
                 }
+                guards.extend(list(&wf, &["GD"]).iter().map(|g| list(g, &["any_of"]).to_vec()));
                 if let Some((source, decl)) = constitutions.get(owner(&workflow)) {
                     for s in list(decl, &["separations"]) {
                         if strs(s, &["operations"]).contains(&operation.as_str()) {
@@ -268,7 +267,7 @@ impl Page<'_> {
                 }
                 starts.entry(owner(&workflow).to_owned()).or_default().push(Start {
                     actors: who, how, needs, reason: field(grant, "reason").to_owned(),
-                    grant: format!("{workflow}#grant/{}", field(grant, "path")), workflow: workflow.clone(),
+                    grant: format!("{workflow}#GS/{}", field(grant, "path")), workflow: workflow.clone(),
                     operation: operation.clone(), effects, limits, guards,
                 });
             }
