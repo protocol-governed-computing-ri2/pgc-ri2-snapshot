@@ -329,7 +329,9 @@ Common Expression Language (CEL). Every expression in the subset is valid CEL.
   `starts_with`, `identity_name`, `identity_namespace`, `references(declaration, skip)`, `artifacts(kind)`, and
   `reachable(edges, starts)`, which gives every value reached from `starts` along a list of
   `[from, to]` pairs, the starts first.
-- **Matching text:** `text.matches(pattern)`, with a pattern from the subset below.
+- **Matching text:** `text.matches(pattern)`, with a pattern from the subset below. `blank_inside(text)`
+  says whether white space of any kind stands inside a text, between two other characters. White space is what
+  Unicode's property `White_Space` holds, so a tab, a line break and a no-break space count too.
 
 ### 6.4 Three rules of its own
 

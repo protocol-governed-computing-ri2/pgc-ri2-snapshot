@@ -683,6 +683,8 @@ fn call(name: &str, a: &[V], ctx: &Ctx) -> Result<V, String> {
             (V::Str(_), other) => return Err(format!("starts_with() needs a string prefix, found {}", short(other, 40))),
             _ => false,
         }),
+        // whether white space stands between two other characters: what stands at either end is no part of it
+        "blank_inside" => V::Bool(st(&arg(0)?, "blank_inside()")?.trim().chars().any(char::is_whitespace)),
         "identity_namespace" => {
             let i = st(&arg(0)?, "identity_namespace()")?;
             s(i.split_once("::").map(|(n, _)| n).ok_or("identity_namespace() needs an identity")?)
