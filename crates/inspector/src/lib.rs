@@ -14,6 +14,7 @@
 //! a record.
 
 pub mod access;
+pub mod fragments;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -204,10 +205,10 @@ impl Snapshot {
             .unwrap_or_default()
     }
 
-    /// Every operation of one system, found by reference from its workflow, one row each: the
-    /// ingress and egress the workflow names, the contracts its steps go
-    /// through in order, the capabilities that realize them, the bindings of those capabilities, the
-    /// events it announces. An empty list is an absence the ledger decided. Beside the rows: each
+    /// Every operation of one system, found by reference from its workflow, one row each: the start
+    /// paths the workflow holds, the contracts its steps go through in order and the evaluator of its
+    /// check, the capabilities that realize them, the bindings of those capabilities, and the event it
+    /// announces. A start path and an event are fragments of the workflow, each named by its address. An empty list is an absence the ledger decided. Beside the rows: each
     /// artifact of these kinds in the system that no workflow reaches, and for each column the ledger
     /// questions its artifacts answer, which are the questions that decide a column's absences.
     fn operations(&self, system: &str) -> (Vec<Value>, Vec<Value>, Value) {
@@ -221,25 +222,24 @@ impl Snapshot {
         let mut reached: BTreeSet<String> = BTreeSet::new();
         for wf in self.of_kind("atomic_workflow").into_iter().filter(own) {
             let steps: Vec<String> = decl(&wf).and_then(|d| d.get("steps")).map(Value::list).unwrap_or(&[]).iter()
-                .filter_map(|st| st.str_at(&["contract"]).map(String::from)).collect();
+                .filter_map(|st| st.str_at(&["contract"]).or_else(|| st.str_at(&["check"])).map(String::from)).collect();
             let capabilities = naming(&["side_effect", "transform"], "realizes", &steps);
             let bindings = naming(&["domain_realization_binding"], "capability", &capabilities);
-            let ingress: Vec<String> = field(&wf, "ingress").into_iter().collect();
-            let egress: Vec<String> = field(&wf, "egress").into_iter().collect();
-            let announces: Vec<String> = decl(&wf).and_then(|d| d.get("announces")).map(|l| l.strs().into_iter().map(String::from).collect()).unwrap_or_default();
+            let starts: Vec<String> = decl(&wf).and_then(|d| d.get("starts")).map(Value::list).unwrap_or(&[]).iter()
+                .filter_map(|p| p.str_at(&["path"]).map(|n| format!("{wf}#start/{n}"))).collect();
+            let announces: Vec<String> = decl(&wf).and_then(|d| d.str_at(&["announces", "event"])).map(|n| format!("{wf}#event/{n}")).into_iter().collect();
             // the workflow's subdomain, and each record type it reads; a read of another subdomain's type is a
             // dependency across subdomains (`6c` §5.3)
             let subdomain = field(&wf, "subdomain").unwrap_or_default();
             let reads: Vec<String> = decl(&wf).and_then(|d| d.at(&["intent", "reads"])).map(|l| l.strs().into_iter().map(String::from).collect()).unwrap_or_default();
             let across: Vec<String> = reads.iter().filter(|r| field(r, "subdomain").unwrap_or_default() != subdomain).cloned().collect();
-            for x in [vec![wf.clone()], ingress.clone(), egress.clone(), steps.clone(), capabilities.clone(), bindings.clone(), announces.clone()].concat() {
+            for x in [vec![wf.clone()], steps.clone(), capabilities.clone(), bindings.clone()].concat() {
                 reached.insert(x);
             }
             let list = |v: Vec<String>| Value::List(v.into_iter().map(|x| s(&x)).collect());
             rows.push(map(vec![
                 ("workflow", s(&wf)),
-                ("ingress", list(ingress)),
-                ("egress", list(egress)),
+                ("starts", list(starts)),
                 ("steps", list(steps)),
                 ("capabilities", list(capabilities)),
                 ("bindings", list(bindings)),
@@ -249,13 +249,11 @@ impl Snapshot {
                 ("reads_across", list(across)),
             ]));
         }
-        let kinds = ["ingress", "egress", "component_contract", "side_effect",
-                     "transform", "domain_realization_binding", "event"];
+        let kinds = ["component_contract", "side_effect", "transform", "domain_realization_binding"];
         let unreached = kinds.iter().flat_map(|k| self.of_kind(k)).filter(|i| own(i) && !reached.contains(i)).map(|i| s(&i)).collect();
-        let columns: [(&str, &[&str]); 7] = [
-            ("workflow", &["atomic_workflow"]), ("ingress", &["ingress"]), ("egress", &["egress"]),
-            ("steps", &["component_contract"]), ("capabilities", &["side_effect", "transform"]),
-            ("bindings", &["domain_realization_binding"]), ("announces", &["event"]),
+        let columns: [(&str, &[&str]); 4] = [
+            ("workflow", &["atomic_workflow"]), ("steps", &["component_contract"]),
+            ("capabilities", &["side_effect", "transform"]), ("bindings", &["domain_realization_binding"]),
         ];
         let mut decided = Map::default();
         for (column, kinds) in columns {

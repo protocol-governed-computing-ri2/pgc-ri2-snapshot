@@ -1,8 +1,8 @@
 //! A store is a directory of independent seals. Only the names index supplies paths.
 //! URLs select already accepted identities, so different tabs never share a selection.
-use super::{Page, Response, authored, canonical_text, document, esc, map, route, rules};
+use super::{Page, Response, authored, canonical_text, definition, document, esc, map, route, rules};
 use pgc_ri2_snapshot_format::{PARTS, Value, names};
-use pgc_ri2_snapshot_inspector::{Inputs, Snapshot, access};
+use pgc_ri2_snapshot_inspector::{Inputs, Snapshot, access, fragments};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
@@ -281,7 +281,22 @@ impl Store {
         body.push_str("<button>Compare artifacts</button></form>");
         if let (Some(a), Some(b)) = (param("from"), param("to")) {
             let get = |key| inventories.get(key).copied().ok_or("Choose two available seals");
-            compare(&mut body, (a, get(a)?), (b, get(b)?));
+            let page = |key| self.seals.get(key).map(|seal| seal.page(evidence)).ok_or("Choose two available seals");
+            let (mut old, mut new) = (page(a)?, page(b)?);
+            let vocabulary = new.vocabulary()?;
+            let mut types: BTreeMap<String, Value> = BTreeMap::new();
+            compare(&mut body, (a, get(a)?), (b, get(b)?), &mut |id| {
+                let (was, is) = (old.artifact_read(id)?, new.artifact_read(id)?);
+                let kind = is.str_at(&["kind"]).unwrap_or("").to_string();
+                if !types.contains_key(&kind) {
+                    let found = definition(&vocabulary, &kind).map(|d| new.artifact_read(&d)).transpose()?;
+                    types.insert(kind.clone(), found.and_then(|d| d.at(&["declaration", "fragments"]).cloned()).unwrap_or(Value::List(vec![])));
+                }
+                let empty = Value::List(vec![]);
+                Ok(fragments::differences(was.get("declaration").unwrap_or(&empty), is.get("declaration").unwrap_or(&empty), types[&kind].list()))
+            })?;
+            old.record_trace(trace);
+            new.record_trace(trace);
         }
         Ok(document("Snapshot explorer", &body, HOME, "", "/"))
     }
@@ -357,7 +372,9 @@ impl Store {
 
 type Inventory<'a> = (&'a str, &'a BTreeMap<String, String>);
 
-fn compare(body: &mut String, (a, left): Inventory, (b, right): Inventory) {
+/// Which artifacts two seals differ in. For each one both hold, `differs` gives the fragments and fields
+/// that changed, so a changed grant shows by name.
+fn compare(body: &mut String, (a, left): Inventory, (b, right): Inventory, differs: &mut dyn FnMut(&str) -> Result<Vec<String>, String>) -> Result<(), String> {
     let mut rows = String::new();
     let (mut added, mut removed, mut changed, mut unchanged) = (0, 0, 0, 0);
     for name in left.keys().chain(right.keys()).collect::<BTreeSet<_>>() {
@@ -393,9 +410,10 @@ fn compare(body: &mut String, (a, left): Inventory, (b, right): Inventory) {
                 },
             )
         };
+        let within = if status == "Changed" { differs(name)?.iter().map(|f| format!("<code>{}</code>", esc(f))).collect::<Vec<_>>().join("<br>") } else { "—".into() };
         write!(
             rows,
-            "<tr><td>{status}</td><td><code>{}</code></td><td>{}</td><td>{}</td></tr>",
+            "<tr><td>{status}</td><td><code>{}</code></td><td>{within}</td><td>{}</td><td>{}</td></tr>",
             esc(name),
             link(a, old),
             link(b, new)
@@ -410,10 +428,11 @@ fn compare(body: &mut String, (a, left): Inventory, (b, right): Inventory) {
     if !rows.is_empty() {
         write!(
             body,
-            "<table><tr><th>Change</th><th>Artifact</th><th>From</th><th>To</th></tr>{rows}</table>"
+            "<table><tr><th>Change</th><th>Artifact</th><th>Differs in</th><th>From</th><th>To</th></tr>{rows}</table>"
         )
         .unwrap();
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -435,7 +454,9 @@ mod tests {
             ("shared".into(), old),
         ]);
         let mut html = String::new();
-        compare(&mut html, ("before", &left), ("after", &right));
+        compare(&mut html, ("before", &left), ("after", &right), &mut |id| Ok(vec![format!("grant/{id}")])).unwrap();
+        assert!(html.contains("<code>grant/updated</code>"));
+        assert!(!html.contains("grant/new") && !html.contains("grant/shared"), "only an artifact both seals hold differs in a part");
         assert!(html.contains("1 added · 1 removed · 1 changed · 1 unchanged"));
         assert!(html.contains("/s/before/artifact/gone"));
         assert!(!html.contains("/s/after/artifact/gone"));

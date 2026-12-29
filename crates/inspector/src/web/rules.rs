@@ -4,9 +4,8 @@ use super::{Page, Value, decode, esc, link, pretty};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-pub(super) const KINDS: [&str; 7] = [
+pub(super) const KINDS: [&str; 6] = [
     "domain_constitution",
-    "grant_set",
     "atomic_workflow",
     "manifest",
     "federation_constitution",
@@ -55,10 +54,10 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
             add(group, &format!("Condition {}", i + 1), title.into(), c, vec![]);
         }
     }
-    // a grant set's grants, each with the reason the owner grants it: the command grant names people
-    // and roles, and each other grant a member
-    for g in list("grants") {
-        let name = format!("{}#{}", id, field(g, "grant"));
+    // a workflow's start paths, each a grant with the reason the owner gives it: the command path names
+    // people and roles, and each other path a member, an event or a deadline
+    for g in list("starts") {
+        let name = format!("{}#grant/{}", id, field(g, "path"));
         let group = [("command", "Command grants"), ("service", "Service grants"),
             ("event", "Event grants"), ("deadline", "Deadline grants"), ("reply", "Reply grants")]
             .into_iter().find(|(key, _)| g.get(key).is_some()).map_or("Grants", |(_, label)| label);
@@ -156,7 +155,7 @@ fn fields(html: &mut String, row: &Value) {
         ("evidence", "Evidence"),
         ("reason", "Reason"),
         ("proof", "Proof"),
-        ("grant", "Grant"),
+        ("path", "Start path"),
         ("command", "Who may command it"),
         ("service", "Service"),
         ("reply", "Reply"),
