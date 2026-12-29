@@ -332,6 +332,10 @@ Common Expression Language (CEL). Every expression in the subset is valid CEL.
 - **Matching text:** `text.matches(pattern)`, with a pattern from the subset below. `blank_inside(text)`
   says whether white space of any kind stands inside a text, between two other characters. White space is what
   Unicode's property `White_Space` holds, so a tab, a line break and a no-break space count too.
+- **Reading an expression without evaluating it:** `readable(text)` says whether an evaluator can run a text as
+  an expression: it parses, each function in it exists and gets as many values as it takes, and each pattern
+  written in it lies in the subset below. `names_in(text)` gives the names it takes from outside, sorted, and
+  leaves out the name a comprehension binds.
 
 ### 6.4 Three rules of its own
 
