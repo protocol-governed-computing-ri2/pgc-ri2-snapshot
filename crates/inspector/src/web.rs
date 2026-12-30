@@ -713,6 +713,7 @@ impl Page<'_> {
             body.push_str(&format!(r#"<a href="./rules?source={}">Browse rules from this artifact →</a>"#, esc(id)));
         }
         let decl = a.get("declaration").cloned().unwrap_or(Value::List(vec![]));
+        rules::artifact_links(&mut body, id, &kind, &decl);
         if kind == "platform_constitution" || kind == "domain_constitution" {
             body.push_str(&rows(id, &decl));
         }

@@ -13,10 +13,11 @@
 //! writes a new token.
 //!
 //! `inspect --release <package>` verifies a release package and writes nothing (`release.rs`).
-//! `--trace <identity>...` then follows each artifact named back to the ledger questions behind it,
+//! `--trace <identity>...` then follows each artifact named back to the rules behind it,
 //! and `--view <identity>...` prints the reading view of each artifact named, in order.
 //! A stranger checks a release without access to the platform (AI-16), so these need no token.
 
+mod change_request;
 mod release;
 mod web;
 

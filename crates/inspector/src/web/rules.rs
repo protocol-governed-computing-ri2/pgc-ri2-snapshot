@@ -13,6 +13,55 @@ pub(super) const KINDS: [&str; 6] = [
     "kind_definition",
 ];
 
+// RULE_CATEGORIES.md §§1,7. Only the owning declaration defines the address.
+// Actors, record types and other generated artifacts can repeat the same provenance.
+struct Category {
+    code: &'static str,
+    name: &'static str,
+    meaning: &'static str,
+    owner: &'static str,
+}
+
+const WORKFLOW: &str = "atomic_workflow";
+const SHARED: &str = "domain_constitution";
+const CATEGORIES: &[Category] = &[
+    Category { code: "RGNT", name: "Grant", meaning: "Permission to start or learn", owner: WORKFLOW },
+    Category { code: "RTRG", name: "Trigger", meaning: "Automatic start condition", owner: WORKFLOW },
+    Category { code: "RGUA", name: "Guard", meaning: "Precondition of a run", owner: WORKFLOW },
+    Category { code: "RACT", name: "Action", meaning: "Atomic effects", owner: WORKFLOW },
+    Category { code: "RRSP", name: "Response", meaning: "Result the caller sees", owner: WORKFLOW },
+    Category { code: "RDEF", name: "Definition", meaning: "Meaning of a word", owner: SHARED },
+    Category { code: "RCON", name: "Constraint", meaning: "Invariant of the domain", owner: SHARED },
+    Category { code: "RBAN", name: "Ban", meaning: "Prohibition on acting or seeing", owner: SHARED },
+    Category { code: "RDTY", name: "Duty", meaning: "Obligation with a deadline", owner: SHARED },
+    Category { code: "RTRT", name: "Trust", meaning: "Assumption we rely on", owner: SHARED },
+];
+
+fn category(question: &str) -> Option<&'static Category> {
+    let code = question.split('/').next()?;
+    CATEGORIES.iter().find(|c| c.code == code)
+}
+
+fn answers<'a>(kind: &'a str, decl: &'a Value) -> impl Iterator<Item = (&'static Category, &'a Value)> {
+    decl.get("provenance").and_then(|p| p.get("answers")).map(Value::list).unwrap_or_default()
+        .iter().filter_map(move |answer| {
+            let c = category(field(answer, "question"))?;
+            (c.owner == kind).then_some((c, answer))
+        })
+}
+
+pub(super) fn artifact_links(html: &mut String, id: &str, kind: &str, decl: &Value) {
+    let mut links = String::new();
+    for (c, answer) in answers(kind, decl) {
+        let question = field(answer, "question");
+        let address = encode(&format!("{id}#{question}"));
+        write!(links, r#"<a class=chip href="./rules?q={address}" title="{}">{}</a>"#, c.meaning, esc(question)).unwrap();
+    }
+    if !links.is_empty() {
+        write!(html, "<h2>Domain rules</h2>{links}").unwrap();
+    }
+}
+
 pub(super) struct Rule {
     origin: String,
     source: String,
@@ -43,6 +92,14 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
     let mut add = |category, key: &str, title: String, row: &Value, checks| {
         out.push(Rule { origin: origin.into(), source: id.into(), category, key: key.into(), title, row: row.clone(), checks });
     };
+    let op = decl.str_at(&["intent", "operation"]).unwrap_or("");
+    for (c, answer) in answers(kind, decl) {
+        let question = field(answer, "question");
+        let group = if kind == WORKFLOW { "Workflow rules" } else { "Shared rules" };
+        let name = question.split_once('/').map_or(op, |(_, name)| name);
+        let title = format!("{} · {}", c.name, name.replace('_', " "));
+        add(group, &format!("{id}#{question}"), title, answer, vec![]);
+    }
     let conditions = list("conditions");
     let mut referenced = vec![false; conditions.len()];
     for row in list("enforcement") {
@@ -74,7 +131,6 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
             .into_iter().find(|(key, _)| path.is_some_and(|p| p.get(key).is_some())).map_or("Grants", |(_, label)| label);
         add(group, &format!("{}#GS/{}", id, field(g, "path")), field(g, "reason").into(), &beside(g, path), vec![]);
     }
-    let op = decl.str_at(&["intent", "operation"]).unwrap_or("");
     // a workflow's guards, each beside the step it holds back
     for g in list("GD") {
         let at = list("ST").iter().position(|s| field(s, "step") == field(g, "step"));
@@ -99,20 +155,36 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
 }
 
 impl Rule {
+    fn coded(&self) -> Option<&'static Category> {
+        category(field(&self.row, "question"))
+    }
+
     fn facet(&self, key: &str) -> &str {
         match key {
             "scope" => self.source.split_once("::").map_or(&self.source, |s| s.0),
             "source" => &self.source,
+            "code" => self.coded().map_or("", |c| c.code),
             "category" => self.category,
             _ => field(&self.row, key),
         }
     }
 
     fn matches(&self, terms: &[&str]) -> bool {
+        if let [term] = terms {
+            if CATEGORIES.iter().any(|c| c.code.eq_ignore_ascii_case(term)) {
+                return self.facet("code").eq_ignore_ascii_case(term);
+            }
+            if self.coded().is_some() && term.contains("::") && term.contains('#') {
+                return self.key.to_lowercase() == *term;
+            }
+        }
         if terms.is_empty() {
             return true;
         }
         let mut text = format!("{} {} {} {} {}", self.source, self.category, self.key, self.title, pretty(&self.row));
+        if let Some(c) = self.coded() {
+            write!(text, " {} {}", c.meaning, self.source.replace('_', " ")).unwrap();
+        }
         for (_, check) in &self.checks {
             text.push(' ');
             text.push_str(&pretty(check));
@@ -135,9 +207,19 @@ impl Rule {
             write!(html, "<small>{}</small>", esc(&status.replace('_', " "))).unwrap();
         }
         write!(html, "<code>{}</code></summary><div class=inside>", esc(&self.source)).unwrap();
+        if let Some(c) = self.coded() {
+            write!(html, r#"<p><a href="./rules?code={}">{} · {}</a> — {}</p>"#, c.code, c.code, c.name, c.meaning).unwrap();
+            if !self.origin.is_empty() {
+                write!(html, "<p>Source seal <code>{}</code></p>", esc(&self.origin)).unwrap();
+            }
+        }
         fields(html, &self.row);
         for (n, c) in &self.checks {
-            write!(html, "<h4>Condition {n}</h4>").unwrap();
+            if self.coded().is_some() {
+                write!(html, "<h4>Matching requirement · {}</h4>", esc(field(c, "requirement"))).unwrap();
+            } else {
+                write!(html, "<h4>Condition {n}</h4>").unwrap();
+            }
             fields(html, c);
         }
         write!(
@@ -160,6 +242,9 @@ impl Rule {
 fn fields(html: &mut String, row: &Value) {
     html.push_str("<dl class=fields>");
     for (key, label) in [
+        ("question", "Rule reference"),
+        ("digest", "Rule digest"),
+        ("title", "Statement"),
         ("operation", "Operation"),
         ("checked", "Enforcement"),
         ("evidence", "Evidence"),
@@ -219,7 +304,7 @@ pub(super) fn encode(text: &str) -> String {
     out
 }
 
-const FACETS: [&str; 6] = ["scope", "category", "source", "checked", "evidence", "gap"];
+const FACETS: [&str; 7] = ["scope", "code", "category", "source", "checked", "evidence", "gap"];
 type Filters = BTreeMap<&'static str, String>;
 
 fn url(path: &str, filters: &Filters, key: &'static str, value: &str) -> String {
@@ -236,6 +321,19 @@ fn url(path: &str, filters: &Filters, key: &'static str, value: &str) -> String 
 
 type Counts<'a> = BTreeMap<&'static str, BTreeMap<&'a str, usize>>;
 
+// The generator writes <operation>_<code>_<heading> for a constitution row.
+// Never look up the text in a different system or a different seal.
+fn attach(rule: &mut Rule, op: Option<&str>, rows: &[Value]) {
+    let suffix = field(&rule.row, "question").to_lowercase().replace('/', "_");
+    let name = format!("{}_{suffix}", op.unwrap_or_default());
+    for row in rows {
+        let id = field(row, "requirement");
+        if id == name || (op.is_none() && (id == suffix || id.ends_with(&name))) {
+            rule.checks.push((0, row.clone()));
+        }
+    }
+}
+
 impl Page<'_> {
     pub(super) fn rules(&mut self, query: &str, patterns: bool) -> Result<(String, String), String> {
         let mut rules = Vec::new();
@@ -245,6 +343,7 @@ impl Page<'_> {
 
     pub(super) fn collect_rules(&mut self, rules: &mut Vec<Rule>,
         mut family: Option<(&BTreeMap<String, String>, &mut BTreeSet<String>)>) -> Result<(), String> {
+        let mut requirements = BTreeMap::new();
         for kind in KINDS {
             for id in self.identities(kind)? {
                 if let Some((inventory, seen)) = &mut family {
@@ -254,7 +353,21 @@ impl Page<'_> {
                 let artifact = self.artifact_read(&id)?;
                 let decl = artifact.get("declaration").ok_or_else(|| format!("Missing declaration for {id}"))?;
                 let origin = if family.is_some() { self.snap.identity.as_str() } else { "" };
+                let first = rules.len();
                 collect(rules, origin, &id, kind, decl);
+                let scope = id.split_once("::").map_or(id.as_str(), |s| s.0);
+                // KINDS visits constitutions before their workflows.
+                if kind == SHARED {
+                    let rows = decl.get("enforcement").map(Value::list).unwrap_or_default();
+                    requirements.insert(scope.to_string(), rows.to_vec());
+                }
+                if let Some(rows) = requirements.get(scope) {
+                    for rule in &mut rules[first..] {
+                        if rule.coded().is_some() {
+                            attach(rule, decl.str_at(&["intent", "operation"]), rows);
+                        }
+                    }
+                }
             }
         }
         Ok(())
@@ -262,7 +375,7 @@ impl Page<'_> {
 }
 
 pub(super) fn render(mut rules: Vec<Rule>, query: &str, patterns: bool) -> (String, String) {
-    rules.sort_by_key(|r| (r.facet("scope") == "platform", r.category));
+    rules.sort_by_key(|r| (r.coded().is_none(), r.facet("scope") == "platform", r.category, r.coded().map(|c| c.code)));
     let filters: Filters = FACETS
         .into_iter()
         .chain(["q"])
@@ -273,7 +386,7 @@ pub(super) fn render(mut rules: Vec<Rule>, query: &str, patterns: bool) -> (Stri
                 .find(|(k, _)| *k == key)
                 .map(|(_, v)| decode(v))
                 .unwrap_or_default();
-            (key, value)
+            (key, if key == "code" { value.to_ascii_uppercase() } else { value })
         })
         .collect();
     let lower = filters["q"].to_lowercase();
@@ -289,7 +402,8 @@ pub(super) fn render(mut rules: Vec<Rule>, query: &str, patterns: bool) -> (Stri
             continue;
         }
         // Each facet shows what would match if only that selection changed.
-        let matches = |k: &str| filters[k].is_empty() || filters[k] == rule.facet(k);
+        let matches = |k: &str| filters[k].is_empty() || filters[k] == rule.facet(k)
+            || (k == "code" && filters[k] == "ALL" && rule.coded().is_some());
         for key in FACETS {
             if FACETS.iter().all(|&k| k == key || matches(k)) {
                 *counts.get_mut(key).unwrap().entry(rule.facet(key)).or_default() += 1;
@@ -313,6 +427,10 @@ pub(super) fn render(mut rules: Vec<Rule>, query: &str, patterns: bool) -> (Stri
         totals.get("source").map_or(0, BTreeMap::len),
         url(target, &filters, "q", &filters["q"])
     );
+    if rules.iter().any(|r| r.coded().is_some()) {
+        let n = selected.iter().filter(|r| r.coded().is_some()).count();
+        write!(html, "<p class=hint>{n} coded domain rules in this selection. Search by address, heading or digest. Statements appear where the constitution has a matching requirement. Other entries show enforcement and platform details.</p>").unwrap();
+    }
     controls(&mut html, path, &filters, &counts, &totals);
     html.push_str("<section class=results>");
     if selected.is_empty() {
@@ -336,7 +454,23 @@ pub(super) fn render(mut rules: Vec<Rule>, query: &str, patterns: bool) -> (Stri
 
 fn controls(html: &mut String, path: &str, filters: &Filters, counts: &Counts, totals: &Counts) {
     write!(html,r#"<form id=filters class=filters action="{path}" method=get>
-        <label class=find>Search<input type=search name=q value="{}" placeholder="Rule, message or expression"></label>"#,esc(&filters["q"])).unwrap();
+        <label class=find>Search<input type=search name=q value="{}" placeholder="Code, address or text"></label>"#,esc(&filters["q"])).unwrap();
+    if totals.get("category").is_some_and(|t| t.contains_key("Workflow rules") || t.contains_key("Shared rules"))
+        || !filters["code"].is_empty() {
+        html.push_str(r#"<label>Rule code<select name=code><option value="">All entries</option>"#);
+        let all = counts["code"].iter().filter(|(k, _)| !k.is_empty()).map(|(_, n)| n).sum::<usize>();
+        let selected = if filters["code"] == "ALL" { " selected" } else { "" };
+        write!(html, r#"<option value="ALL"{selected}>All coded rules ({all})</option>"#).unwrap();
+        for c in CATEGORIES {
+            let count = counts["code"].get(c.code).copied().unwrap_or(0);
+            let selected = if filters["code"] == c.code { " selected" } else { "" };
+            write!(html, r#"<option value="{}"{selected}>{} · {} ({count})</option>"#, c.code, c.code, c.name).unwrap();
+        }
+        if !filters["code"].is_empty() && filters["code"] != "ALL" && !CATEGORIES.iter().any(|c| c.code == filters["code"]) {
+            write!(html, "<option selected>{}</option>", esc(&filters["code"])).unwrap();
+        }
+        html.push_str("</select></label>");
+    }
     for (key, label) in
         [("scope", "System"), ("checked", "Enforcement"), ("evidence", "Evidence"), ("gap", "Declared gap")]
     {
@@ -371,6 +505,19 @@ fn controls(html: &mut String, path: &str, filters: &Filters, counts: &Counts, t
             write!(html, r#"<a class=chip href="{}">{} ×</a>"#, url(path, filters, key, ""), esc(&filters[key]))
                 .unwrap();
         }
+    }
+    if counts["code"].keys().any(|code| !code.is_empty()) {
+        html.push_str("<details class=code-index><summary>Rule codes and meanings</summary><div>");
+        for (owner, heading) in [(WORKFLOW, "Workflow"), (SHARED, "Shared")] {
+            write!(html, "<section><h4>{heading}</h4>").unwrap();
+            for c in CATEGORIES.iter().filter(|c| c.owner == owner) {
+                let count = counts["code"].get(c.code).copied().unwrap_or(0);
+                write!(html, r#"<a class=pick href="{}"><span><code>{}</code> {} · {}</span><b>{count}</b></a>"#,
+                    url(path, filters, "code", c.code), c.code, c.name, c.meaning).unwrap();
+            }
+            html.push_str("</section>");
+        }
+        html.push_str("</div></details>");
     }
     html.push_str("<div class=explorer><aside>");
     write!(html, r#"<div class=asidehead>Filters <a href="{path}">Clear all</a></div>"#).unwrap();
@@ -426,6 +573,10 @@ fn compare<'a>(html: &mut String, rules: &[&'a Rule]) {
                 sets.entry((kind, value)).or_default().push(r);
             }
         };
+        if r.coded().is_some() {
+            add("Rule reference", field(&r.row, "question"));
+            add("Rule digest", field(&r.row, "digest"));
+        }
         if r.category.ends_with(" grants") {
             add("Grant reason", field(&r.row, "reason"));
         }
@@ -454,7 +605,9 @@ fn compare<'a>(html: &mut String, rules: &[&'a Rule]) {
         if last != kind {
             last = kind;
             let title = match kind {
-                "Authorization" => "Shared reasons for an authorization",
+                "Rule reference" => "Repeated references across sources or versions",
+                "Rule digest" => "Identical rule digests",
+                "Grant reason" => "Shared reasons for an authorization",
                 "Check" => "Repeated checks",
                 "Refusal message" => "Repeated refusal messages",
                 "Message expression" => "Repeated message expressions",
@@ -479,5 +632,69 @@ fn compare<'a>(html: &mut String, rules: &[&'a Rule]) {
     }
     if last.is_empty() {
         html.push_str("<p class=empty>No repeated text, declared gaps or review items in this selection. Try a broader filter.</p>");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pgc_ri2_snapshot_format::from_canonical;
+    use pgc_ri2_snapshot_inspector::map;
+
+    fn declaration(names: &[&str]) -> Value {
+        let answers = names.iter().map(|name| map(vec![
+            ("question", Value::Str(name.to_string())),
+            ("digest", Value::Str("test-digest".into())),
+        ])).collect();
+        map(vec![("provenance", map(vec![("answers", Value::List(answers))]))])
+    }
+
+    #[test]
+    fn codes_belong_only_to_their_owners_and_ignore_legacy_answers() {
+        let decl = declaration(&["RGNT/operator", "RTRG/event", "RGUA/user", "RACT", "RRSP",
+            "RDEF/user", "RCON/unique", "RBAN/self", "RDTY/close", "RTRT/auth", "O-1", "RGNTX"]);
+        let mut rules = vec![];
+        for kind in [WORKFLOW, SHARED, "actor"] {
+            collect(&mut rules, "", "d::A", kind, &decl);
+        }
+        assert_eq!(rules.len(), 10);
+        assert_eq!(rules.iter().filter(|r| r.matches(&["rgua"])).count(), 1);
+        assert_eq!(rules.iter().filter(|r| r.category == "Shared rules").count(), 5);
+        let html = render(rules, "code=rtrt&scope=d&q=assumption", false).1;
+        assert!(html.contains("d::A#RTRT/auth"));
+        assert!(!html.contains("d::A#RACT"));
+        assert!(html.contains("./patterns?code=RTRT"));
+        assert!(html.contains("RTRT · Trust (1)"));
+    }
+
+    #[test]
+    fn artifact_links_select_exact_address_and_pattern_groups_remain_distinct() {
+        let decl = declaration(&["RRSP", "RRSP/other"]);
+        let mut links = String::new();
+        artifact_links(&mut links, "d::W", WORKFLOW, &decl);
+        assert!(links.contains("./rules?q=d%3A%3AW%23RRSP"));
+        let mut rules = vec![];
+        collect(&mut rules, "", "d::W", WORKFLOW, &decl);
+        let html = render(rules, "q=d%3A%3AW%23RRSP", false).1;
+        assert!(html.contains("d::W#RRSP</b>"));
+        assert!(!html.contains("d::W#RRSP/other"));
+        let mut rules = vec![];
+        for id in ["d::W", "d::X"] {
+            collect(&mut rules, "", id, WORKFLOW, &decl);
+        }
+        let html = render(rules, "code=ALL", true).1;
+        assert!(html.contains("Repeated references"));
+        assert!(html.contains("Identical rule digests"));
+    }
+
+    #[test]
+    fn requirement_lookup_respects_operation_and_escapes_text() {
+        let mut rules = vec![];
+        collect(&mut rules, "", "d::W", WORKFLOW, &declaration(&["RGUA/user"]));
+        let rows = from_canonical(br#"[{"requirement":"open_rgua_user","title":"A < B"},{"requirement":"close_rgua_user","title":"Other"}]"#).unwrap();
+        attach(&mut rules[0], Some("open"), rows.list());
+        let html = render(rules, "code=RGUA&q=open_rgua_user", false).1;
+        assert!(html.contains("A &lt; B"));
+        assert!(!html.contains("close_rgua_user"));
     }
 }

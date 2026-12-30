@@ -400,8 +400,8 @@ people read** (D63).
 <release identity>/
 ├── release.json        the package root
 ├── snapshots/          the chain of seals, each in the folder its name gives, and names.json
-├── requirements/       the domain's dossier, and the ledger template it answers
-├── verification/       the run cases, the derivation record and any planted module
+├── requirements/       the domain's change requests, with their rules, and the manifest with each approval
+├── verification/       the cases that the rules give
 ├── evidence/           the record of each seal, component check and run
 └── attestations/       each runtime the run cases ran on, with what it found
 ```
@@ -413,24 +413,19 @@ people read** (D63).
   `snapshots/names.json` binds each name to its identity. As in the store, each artifact and
   component sits once, in its governed unit's folder, under the release that first sealed it (D43, D61). The head, the binding seal, is the snapshot that
   runs. The others prove how the head was reached.
-- **`requirements/`** holds the files that the domain's dossier index lists, byte for byte: its
-  ledgers, decision log and change requests (D62). Beside them sits the index,
-  cut at the release's change request, and the ledger template the ledger answers.
-- **`verification/`** holds the domain's run cases and its derivation record, so anyone can rerun
-  every case against the head. A run case that plants a defective component needs that component, so
-  `verification/planted/` holds each one the build used, beside its case file.
-- **`evidence/`** holds the construction record of each of the domain's three seals, the record of
-  each component check, and the record of the run cases.
+- **`requirements/`** holds the domain's change requests up to the release's own, each in its folder under
+  `change_requests/`: the parent, a child for each workflow, and the bindings. Beside them sits the manifest,
+  `MANIFEST_<DOMAIN>.yaml`, cut at the release's change request, with the owner's approval of each one.
+- **`verification/`** holds the cases that the rules give: `RUN_CASES_<DOMAIN>.json`, which anyone can rerun, and
+  `STORE_CASES_<DOMAIN>.json`, which says what each store then holds.
+- **`evidence/`** holds the record of each seal, each component check and the run of the cases.
+- **`attestations/`** holds one attestation for each runtime the cases ran on: the runtime's name and digest,
+  the head, the run record and what it found.
 
-- **`attestations/`** holds one attestation per runtime, named by the SHA-256 of its binary
-  (P6). It names the head the runtime ran, the record of the run cases by its determinative digest, and the
-  record's result, such as `19_of_19_pass`. A runtime digest stays outside the snapshot, because one
-  snapshot runs on many runtimes.
+**The rules in the package give its artifacts.** The generator reads `requirements/` as it reads a dossier, so anyone
+can build the domain again from the package and compare it with the head.
 
-**The requirements stand at the release's change request.** A release for change request `n`
-holds the index's files for each change request through `n`, plus the index's other files byte
-for byte. It also holds the decision log as it stood at `n`. The log only grows, so it ends with
-the last entry at or before change request `n`. The release's identity stays fixed as later change
+**The requirements stand at the release's change request.** The release's identity stays fixed as later change
 requests arrive.
 
 **The inspector draws reading views on demand.** `inspect --release <package> --view <identity>...` prints
@@ -450,7 +445,7 @@ the snapshot format fixes:
 | Field | Holds |
 |---|---|
 | `format` | `pgc-ri2-release-v0` |
-| `domain` | the domain's namespace, such as `web_shop` |
+| `system` | the domain's namespace, such as `web_shop` |
 | `name` | the release name, the head's name without its part, such as `web_shop.0@signed_federated.0` |
 | `predecessor` | the previous release's identity, or `none` for the first |
 | `predecessor_head` | the predecessor's head, only in a later release. The release's own chain passes through it |
@@ -470,18 +465,17 @@ release lists every artifact of its head.
 
 ### 7.3 The builder
 
-**The build packages a domain as its eighth stage.** `--package <dir>` writes the package into
+**`seal_and_run.py --package <dir>` packages each release that it seals and runs.** It writes the package into
 `<dir>/<release identity>/` and prints `release <identity>`:
 
 ```text
-python3 -I tools/build.py domain <domain folder> --platform <platform folder> --workspace <dir> --package <dir>
+python3 -I tools/rules/checks/seal_and_run.py <workspace> <new scratch folder> <folder that the generator wrote>... --package <dir> --dossier <the domain's dossier>
 ```
 
-The build knows each record it caused, because construction and the checks print each one's digest.
-It hands them to `tools/release/snapshot_to_package.py`, with the head, and the predecessor release when it
-builds a change request (`--change`, `--predecessor`). The builder walks the chain from the head
-through each root's `baseline`. Every other file follows from the domain's name. It reads only the
-folders it was given, and writes `release.json` last.
+The first folder is release 0, and each other one builds on the release before it. A release whose case fails gets no
+package. The tool knows each record it caused, because construction and the checks print each one's digest. It hands
+them to `tools/release/snapshot_to_package.py`, with the head and the release before it. The builder walks the chain from the
+head through each root's `baseline`. It reads only the folders it was given, and writes `release.json` last.
 
 ### 7.4 The verifier
 
@@ -513,39 +507,28 @@ in order:
 
 The verifier refuses at the first failure and names the check and the member. It only reads.
 
-**A public copy may withhold the decision logs (RP12).** A decision log holds people's names and
-their own words. `tools/release/package_to_public_copy.py` copies a package and removes each
-requirement whose header declares a decision log. It lists the removed paths in `withheld.json`
-beside the root.
-
-The copy keeps `release.json` byte for byte, so it keeps the release identity. The root still lists
-each withheld log by digest, so anyone holding the full package can show that a withheld log is the
-one the release names.
-
-The verifier accepts an absent member only when `withheld.json` names it, and only under
-`requirements/`. A trace from a public copy still names each question, and says that its
-confirmation is withheld.
-
-**The inspector traces an artifact back to the ledger (P4).** `inspect --release <package> --trace
-<identity>` verifies the package first. Then it reads the artifact's `provenance` in the head:
-- for a domain artifact, each answer by question and digest;
+**The inspector traces an artifact back to its rules (P4).** `inspect --release <package> --trace
+<identity>...` verifies the package first. Then it reads the artifact's `provenance` in the head:
+- for a domain artifact, each rule by its address, such as `RGNT/person`, and the digest of what the rule holds;
 - for a platform artifact, the seed and its items.
 
-For each answer it shows:
-- the question's heading in the packaged ledger;
-- who confirmed the answer, and how;
-- the designer's own words, from the packaged decision log.
+For each rule it shows:
+- its address and its heading;
+- the change request that holds it, and who approved that change;
+- the rule's sentences.
 
-It finds the ledger and the decision log by the identity each one's header declares. It refuses an
-answer that no decision entry confirms. Every generated domain artifact carries its provenance, the
-domain constitution included, which names one answer per rule of O-2.
+It reads the rules in the packaged change requests and works out the digest of each. It refuses a rule that no
+packaged change request holds at that address with that digest, and a rule in a change that nobody approved.
+
+The digest is the SHA-256 of the rule as JSON: names sorted, `, ` and `: ` between parts, and every letter outside
+ASCII escaped.
 
 ### 7.5 What the tests show
 
 `tools/tests/release_cases.py` runs on a package the regression builds:
 
 - **The package verifies and runs from an empty folder.** The test copies the package into a new
-  folder, verifies it, and reruns every run case against its head. Every case passes.
+  folder, verifies it, and reruns every case against its head. Every case passes.
 - **Verification refuses each altered member.** Each forged copy fails exactly one check:
 
   | Forged copy | Refused under |
@@ -557,19 +540,19 @@ domain constitution included, which names one answer per rule of O-2.
   | the root's bytes changed | identity |
   | a snapshot of the chain removed, and the root rewritten without it | snapshots |
   | the root rewritten to leave an artifact out of `changed` | changed |
+  | a signature left out or altered | signatures |
+  | a release before it altered or left out | predecessor |
 
-- **Every domain artifact traces to a confirmed answer.** The test traces each artifact of the
-  domain in the head.
+- **Every domain artifact traces to its rules.** The test traces each artifact of the domain in the head. A copy with
+  one changed rule and a rewritten root verifies, and its trace is refused.
+- **The rules in the package give what it holds.** The generator builds the domain from the package's change requests
+  alone. It gives every artifact of the head and every case in the package, byte for byte in canonical form. A
+  binding of a component stands apart: the component's build and check give it, and the trace ties it to its rules.
 - **The package attests the runtime that reran it.** The attestation named by the `run-cases`
   binary's digest is in the package. A forged attestation that claims a result its record does not
   hold is refused under `attestations`.
-- **A public copy verifies and keeps the identity.** Its trace names each question, with the
-  confirmation withheld. A copy that withholds a snapshot file, or that names a log withheld and
-  still holds it, is refused under `withheld`.
 - **An evidence record's observational part may change.** A copy that changes a record's time still
   verifies.
-- **A rebuild reproduces the identity.** A second build of a release into another
-  folder gives the same release identity.
 
 ### 7.6 The published identity
 

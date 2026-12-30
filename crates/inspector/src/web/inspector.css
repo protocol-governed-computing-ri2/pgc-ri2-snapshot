@@ -158,3 +158,10 @@ abbr.verb.delete{color:var(--danger);background:var(--sand)}
 .gaps{border:1px solid var(--warn);border-radius:10px;background:var(--box);padding:8px 16px 8px 34px;margin:0}
 .gaps li{padding:7px 0}
 .gaps summary{color:var(--accent);font-size:13px}
+@media(min-width:1041px){
+  .rules .filters:has(select[name=code]){grid-template-columns:minmax(170px,1.5fr) minmax(165px,1.3fr) repeat(4,minmax(0,1fr)) auto}
+}
+.code-index{margin-bottom:18px}
+.code-index>summary{cursor:pointer;color:var(--accent)}
+.code-index>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px}
+.code-index h4{margin:12px 0 4px}
