@@ -86,6 +86,9 @@ small{color:var(--warn);background:var(--sand);border-radius:5px;font-size:12px;
 .fields dd{margin:0;white-space:pre-wrap}
 .expression,.message{padding:9px 12px;border-radius:5px;background:var(--bg)}
 .message{background:var(--wash);color:var(--accent)}
+.plain{padding:10px 14px;margin:0 0 12px;border-left:3px solid var(--accent);background:var(--bg);max-width:78ch}
+.plain p{margin:0 0 5px}
+.plain small{color:var(--muted)}
 .raw{border-top:1px solid var(--line);padding-top:10px;color:var(--muted);font-size:13px}
 .raw pre{white-space:pre-wrap}
 .cluster>.card{margin:0 12px 12px}

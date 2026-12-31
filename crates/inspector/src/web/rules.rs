@@ -1,5 +1,6 @@
 //! View declarations through the same recorded reads as the artifact pages.
 //! A requirement may refer to several checks, all local to its declaration.
+use super::explained::{self, Entry};
 use super::{Page, Value, decode, esc, link, pretty};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
@@ -118,7 +119,7 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
     for (i, c) in conditions.iter().enumerate() {
         if !referenced[i] {
             let group = if kind == "kind_definition" { "Kind conditions" } else { "Other conditions" };
-            let title = c.str_at(&["says"]).unwrap_or(field(c, "condition"));
+            let title = explained::condition(id, c).map_or_else(|| c.str_at(&["says"]).unwrap_or(field(c, "condition")), |e| &e.says);
             add(group, &format!("Condition {}", i + 1), title.into(), c, vec![]);
         }
     }
@@ -170,6 +171,13 @@ impl Rule {
         category(field(&self.row, "rule"))
     }
 
+    /// What the platform's page says of a condition here. A row whose refusal comes from construction's own code
+    /// takes the entry of that name.
+    fn explained(&self, of: &Value) -> Option<&'static Entry> {
+        explained::condition(&self.source, of)
+            .or_else(|| if self.checks.is_empty() { explained::built_in(field(of, "refuses_when")) } else { None })
+    }
+
     fn facet(&self, key: &str) -> &str {
         match key {
             "scope" => self.source.split_once("::").map_or(&self.source, |s| s.0),
@@ -200,6 +208,9 @@ impl Rule {
             text.push(' ');
             text.push_str(&pretty(check));
         }
+        for e in std::iter::once(&self.row).chain(self.checks.iter().map(|(_, c)| c)).filter_map(|c| self.explained(c)) {
+            write!(text, " {} {}", e.says, e.refuses).unwrap();
+        }
         let text = text.to_lowercase();
         terms.iter().all(|term| text.contains(term))
     }
@@ -224,12 +235,18 @@ impl Rule {
                 write!(html, "<p>Source seal <code>{}</code></p>", esc(&self.origin)).unwrap();
             }
         }
+        plain(html, self.explained(&self.row));
         fields(html, &self.row);
+        let named = field(&self.row, "refuses_when");
+        if !named.is_empty() && self.checks.is_empty() && explained::built_in(named).is_none() {
+            write!(html, r#"<p><a href="./rules?q={}">Every condition named {}</a></p>"#, encode(named), esc(named)).unwrap();
+        }
         for (n, c) in &self.checks {
             if self.coded().is_some() {
                 write!(html, "<h4>Matching requirement · {}</h4>", esc(field(c, "requirement"))).unwrap();
             } else {
                 write!(html, "<h4>Condition {n}</h4>").unwrap();
+                plain(html, self.explained(c));
             }
             fields(html, c);
         }
@@ -248,6 +265,13 @@ impl Rule {
         }
         html.push_str("</details></div></details>");
     }
+}
+
+/// The sentence and the example. The page says that they explain, so nobody takes them for the sealed rule.
+fn plain(html: &mut String, entry: Option<&Entry>) {
+    let Some(e) = entry else { return };
+    write!(html, "<div class=plain><p>{}</p><p><b>Refuses</b> {}</p><small>An explanation from outside the seal. The declaration below decides.</small></div>",
+        esc(&e.says), esc(&e.refuses)).unwrap();
 }
 
 fn fields(html: &mut String, row: &Value) {

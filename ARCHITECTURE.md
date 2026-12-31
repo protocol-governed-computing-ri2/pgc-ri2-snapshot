@@ -176,6 +176,7 @@ crates/
     inspector/          crate pgc-ri2-snapshot-inspector, binary inspect
         lib.rs          the declared reads
         web.rs          the local web page
+        web/explained.rs  the explanations that `--explain` names, each shown only beside its exact condition
 ```
 
 ## 10. Rules this repo enforces

@@ -21,9 +21,12 @@ use pgc_ri2_snapshot_inspector::access::{same_token, UNIDENTIFIED};
 use pgc_ri2_snapshot_inspector::{canonical_text, map, pretty, Inputs, Snapshot};
 
 mod authorization;
+mod explained;
 mod rules;
 mod kind_index;
 mod explorer;
+
+pub use explained::load as explain;
 
 type Response = (&'static str, &'static str, String);
 
