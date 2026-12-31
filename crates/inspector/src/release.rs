@@ -276,12 +276,12 @@ fn trace_one(rules: &[Rule], manifest: &str, head: &str, leaves: &[(String, Valu
         out.push("  the platform's own ledger travels in the platform's release".into());
         return Ok(out.join("\n"));
     }
-    let answers = prov.get("answers").map(Value::list).unwrap_or(&[]);
+    let answers = prov.get("from").map(Value::list).unwrap_or(&[]);
     if answers.is_empty() {
         return Err(format!("trace: {identity} names no rule"));
     }
     for a in answers {
-        let at = a.get("question").and_then(Value::as_str).unwrap_or("");
+        let at = a.get("rule").and_then(Value::as_str).unwrap_or("");
         let d = a.get("digest").and_then(Value::as_str).unwrap_or("");
         let r = rules.iter().find(|r| r.address == at && r.digest == d).ok_or(format!("trace: no change request in the package holds the rule {at} with the digest {d}"))?;
         let by = change_request::approved_by(manifest, r.change).ok_or(format!("trace: nobody approved CR_{}, where the rule {at} stands", r.change))?;

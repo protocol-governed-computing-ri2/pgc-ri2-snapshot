@@ -428,7 +428,7 @@ impl Page<'_> {
     }
 
     /// One table per system: a row per workflow, a column per kind, each cell the artifacts the
-    /// workflow reaches by reference, and a dash where the ledger decided there are none.
+    /// workflow reaches by reference, and a dash where the rules decided there are none.
     fn operations(&mut self, base: &str) -> Result<(String, String), String> {
         let mut systems: Vec<String> = Vec::new();
         for wf in self.identities("atomic_workflow")? {
@@ -756,7 +756,7 @@ impl Page<'_> {
     /// nothing from it.
     fn members(&mut self, scoped: bool) -> Result<(String, String), String> {
         let manifests = self.identities("manifest")?;
-        let mut body = String::from("<p class=muted>A federation composes domain releases. Its manifest names each member by its release and by the identity of the release's executable seal, and lists the services one member may ask of another. Each member keeps its own ledger, snapshot chain and owner.</p>");
+        let mut body = String::from("<p class=muted>A federation composes domain releases. Its manifest names each member by its release and by the identity of the release's executable seal, and lists the services one member may ask of another. Each member keeps its own rules, snapshot chain and owner.</p>");
         if manifests.is_empty() {
             body.push_str("<p>This snapshot holds no manifest.</p>");
         }

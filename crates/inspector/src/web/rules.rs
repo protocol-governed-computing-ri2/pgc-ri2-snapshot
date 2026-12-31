@@ -37,25 +37,25 @@ const CATEGORIES: &[Category] = &[
     Category { code: "RTRT", name: "Trust", meaning: "Assumption we rely on", owner: SHARED },
 ];
 
-fn category(question: &str) -> Option<&'static Category> {
-    let code = question.split('/').next()?;
+fn category(address: &str) -> Option<&'static Category> {
+    let code = address.split('/').next()?;
     CATEGORIES.iter().find(|c| c.code == code)
 }
 
-fn answers<'a>(kind: &'a str, decl: &'a Value) -> impl Iterator<Item = (&'static Category, &'a Value)> {
-    decl.get("provenance").and_then(|p| p.get("answers")).map(Value::list).unwrap_or_default()
-        .iter().filter_map(move |answer| {
-            let c = category(field(answer, "question"))?;
-            (c.owner == kind).then_some((c, answer))
+fn sources<'a>(kind: &'a str, decl: &'a Value) -> impl Iterator<Item = (&'static Category, &'a Value)> {
+    decl.get("provenance").and_then(|p| p.get("from")).map(Value::list).unwrap_or_default()
+        .iter().filter_map(move |source| {
+            let c = category(field(source, "rule"))?;
+            (c.owner == kind).then_some((c, source))
         })
 }
 
 pub(super) fn artifact_links(html: &mut String, id: &str, kind: &str, decl: &Value) {
     let mut links = String::new();
-    for (c, answer) in answers(kind, decl) {
-        let question = field(answer, "question");
-        let address = encode(&format!("{id}#{question}"));
-        write!(links, r#"<a class=chip href="./rules?q={address}" title="{}">{}</a>"#, c.meaning, esc(question)).unwrap();
+    for (c, source) in sources(kind, decl) {
+        let address = field(source, "rule");
+        let whole = encode(&format!("{id}#{address}"));
+        write!(links, r#"<a class=chip href="./rules?q={whole}" title="{}">{}</a>"#, c.meaning, esc(address)).unwrap();
     }
     if !links.is_empty() {
         write!(html, "<h2>Domain rules</h2>{links}").unwrap();
@@ -93,12 +93,12 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
         out.push(Rule { origin: origin.into(), source: id.into(), category, key: key.into(), title, row: row.clone(), checks });
     };
     let op = decl.str_at(&["intent", "operation"]).unwrap_or("");
-    for (c, answer) in answers(kind, decl) {
-        let question = field(answer, "question");
+    for (c, source) in sources(kind, decl) {
+        let address = field(source, "rule");
         let group = if kind == WORKFLOW { "Workflow rules" } else { "Shared rules" };
-        let name = question.split_once('/').map_or(op, |(_, name)| name);
+        let name = address.split_once('/').map_or(op, |(_, name)| name);
         let title = format!("{} · {}", c.name, name.replace('_', " "));
-        add(group, &format!("{id}#{question}"), title, answer, vec![]);
+        add(group, &format!("{id}#{address}"), title, source, vec![]);
     }
     let conditions = list("conditions");
     let mut referenced = vec![false; conditions.len()];
@@ -156,7 +156,7 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
 
 impl Rule {
     fn coded(&self) -> Option<&'static Category> {
-        category(field(&self.row, "question"))
+        category(field(&self.row, "rule"))
     }
 
     fn facet(&self, key: &str) -> &str {
@@ -242,7 +242,7 @@ impl Rule {
 fn fields(html: &mut String, row: &Value) {
     html.push_str("<dl class=fields>");
     for (key, label) in [
-        ("question", "Rule reference"),
+        ("rule", "Rule reference"),
         ("digest", "Rule digest"),
         ("title", "Statement"),
         ("operation", "Operation"),
@@ -324,7 +324,7 @@ type Counts<'a> = BTreeMap<&'static str, BTreeMap<&'a str, usize>>;
 // The generator writes <operation>_<code>_<heading> for a constitution row.
 // Never look up the text in a different system or a different seal.
 fn attach(rule: &mut Rule, op: Option<&str>, rows: &[Value]) {
-    let suffix = field(&rule.row, "question").to_lowercase().replace('/', "_");
+    let suffix = field(&rule.row, "rule").to_lowercase().replace('/', "_");
     let name = format!("{}_{suffix}", op.unwrap_or_default());
     for row in rows {
         let id = field(row, "requirement");
@@ -574,7 +574,7 @@ fn compare<'a>(html: &mut String, rules: &[&'a Rule]) {
             }
         };
         if r.coded().is_some() {
-            add("Rule reference", field(&r.row, "question"));
+            add("Rule reference", field(&r.row, "rule"));
             add("Rule digest", field(&r.row, "digest"));
         }
         if r.category.ends_with(" grants") {
@@ -642,15 +642,15 @@ mod tests {
     use pgc_ri2_snapshot_inspector::map;
 
     fn declaration(names: &[&str]) -> Value {
-        let answers = names.iter().map(|name| map(vec![
-            ("question", Value::Str(name.to_string())),
+        let from = names.iter().map(|name| map(vec![
+            ("rule", Value::Str(name.to_string())),
             ("digest", Value::Str("test-digest".into())),
         ])).collect();
-        map(vec![("provenance", map(vec![("answers", Value::List(answers))]))])
+        map(vec![("provenance", map(vec![("from", Value::List(from))]))])
     }
 
     #[test]
-    fn codes_belong_only_to_their_owners_and_ignore_legacy_answers() {
+    fn codes_belong_only_to_their_owners_and_other_words_are_ignored() {
         let decl = declaration(&["RGNT/operator", "RTRG/event", "RGUA/user", "RACT", "RRSP",
             "RDEF/user", "RCON/unique", "RBAN/self", "RDTY/close", "RTRT/auth", "O-1", "RGNTX"]);
         let mut rules = vec![];

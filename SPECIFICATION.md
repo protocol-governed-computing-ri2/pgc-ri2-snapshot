@@ -200,7 +200,7 @@ and an artifact's folder that keeps no version any more.
 **A snapshot carries a name for people and its identity for machines** (D42). A release name is
 `<platform>.<n>` for a platform, or `<domain>.<m>@<platform>.<n>` for a domain on a platform. A
 platform number counts that platform's releases. A domain number is the change request the release
-builds: `0` for the full ledger, `n` for `CR_n`. A seal's name adds the part it seals:
+builds: `0` for `CR_0`, `n` for `CR_n`. A seal's name adds the part it seals:
 `signed_federated.0:policy`, `web_shop.0@signed_federated.0:binding`. A proposal names its release, and each seal adds the
 first part it changes.
 
@@ -368,13 +368,12 @@ themselves, with no regular expression library, so they cannot drift apart.
 
 ### 6.6 Domain rules
 
-**A domain's rules use the same language.** The worker writes each rule in the ledger's `rule`
-question, and the ledger checker (`tools/ledger/check_ledger.py`) checks it before anything is generated:
+**A domain's rules reach the machine in the same language.** People write each rule in named fields. The generator
+(`tools/rules/generate.py`) turns it into a condition, and construction holds each condition to these points:
 
 - **Typed inputs.** A rule reads only inputs its operation declares, and calls `matches` only on an
   input whose type is text.
-- **One evaluator.** The run-case generator evaluates a domain rule against its cases, and the runtime
-  evaluates it against each request. Construction and the runtime share one evaluator,
+- **One evaluator.** The runtime evaluates a domain rule against each request. Construction and the runtime share one evaluator,
   `pgc-ri2-conditions` in `pgc-ri2-snapshot/crates/conditions` (D25). It is a door of the platform, with
   a realization binding of its own, and it realizes every check step (D169).
 

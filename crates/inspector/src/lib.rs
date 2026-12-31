@@ -208,10 +208,9 @@ impl Snapshot {
     /// Every operation of one system, found by reference from its workflow, one row each: the start
     /// paths the workflow holds, the components its steps call in order and the evaluator of its check,
     /// the bindings of those components, and the event it announces. A start path and an event are
-    /// fragments of the workflow, each named by its address. An empty list is an absence the ledger
-    /// decided. Beside the rows: each artifact of these kinds in the system that no workflow reaches, and
-    /// for each column the ledger questions its artifacts answer, which are the questions that decide a
-    /// column's absences.
+    /// fragments of the workflow, each named by its address. An empty list says that no
+    /// rule gave one. Beside the rows: each artifact of these kinds in the system that no workflow reaches,
+    /// and for each column the rules its artifacts came from.
     fn operations(&self, system: &str) -> (Vec<Value>, Vec<Value>, Value) {
         let own = |id: &String| id.split_once("::").is_some_and(|(ns, _)| ns == system);
         let decl = |id: &str| self.artifacts.get(id).and_then(|a| a.get("declaration"));
@@ -253,13 +252,13 @@ impl Snapshot {
         ];
         let mut decided = Map::default();
         for (column, kinds) in columns {
-            let mut questions: BTreeSet<String> = BTreeSet::new();
+            let mut rules: BTreeSet<String> = BTreeSet::new();
             for i in kinds.iter().flat_map(|k| self.of_kind(k)).filter(own) {
-                for q in decl(&i).and_then(|d| d.at(&["provenance", "answers"])).map(Value::list).unwrap_or(&[]).iter().filter_map(|a| a.str_at(&["question"])) {
-                    questions.insert(q.to_string());
+                for q in decl(&i).and_then(|d| d.at(&["provenance", "from"])).map(Value::list).unwrap_or(&[]).iter().filter_map(|a| a.str_at(&["rule"])) {
+                    rules.insert(q.to_string());
                 }
             }
-            decided.insert(column.to_string(), Value::List(questions.into_iter().map(|q| s(&q)).collect()));
+            decided.insert(column.to_string(), Value::List(rules.into_iter().map(|q| s(&q)).collect()));
         }
         (rows, unreached, Value::Map(decided))
     }
