@@ -1,6 +1,6 @@
 //! The rules in the change requests of a release package, as the trace of an artifact needs them.
 //!
-//! A change request holds its rules below `## Authoritative`, in a block of YAML in a small form: a name, a colon, and text, a
+//! A change request holds its rules below `## Authoritative`, in blocks of YAML in a small form: a name, a colon, and text, a
 //! list, or names and values of its own. An artifact names each rule it came from by the rule's address, such as `RGNT/person`, and
 //! by the digest of what the rule holds. Many workflows hold a rule at one address, so the digest decides.
 
@@ -214,14 +214,22 @@ fn number(path: &str) -> Option<usize> {
     path.rsplit('/').next()?.strip_prefix("CR_")?.split('_').next()?.parse().ok()
 }
 
+/// The text of every block of rules. The last block of a file holds its cases, or where they start, and no rule.
+fn blocks(text: &str) -> Option<String> {
+    let below = text.split_once("\n## Authoritative\n")?.1;
+    let below = ["\n### Test cases\n", "\n### Where test cases start\n"].iter().fold(below, |b, h| b.split_once(h).map_or(b, |(rules, _)| rules));
+    let found: Vec<&str> = below.split("```yaml\n").skip(1).filter_map(|b| Some(b.split_once("```")?.0)).collect();
+    (!found.is_empty()).then(|| found.join("\n"))
+}
+
 /// Every rule of these change requests, those of a later change first. Files are given by path and text.
 pub fn rules(files: &[(String, String)]) -> Result<Vec<Rule>, String> {
     let mut files: Vec<(usize, &str, &str)> = files.iter().filter_map(|(p, t)| Some((number(p)?, p.as_str(), t.as_str()))).collect();
     files.sort();
     let (mut found, mut front): (Vec<Rule>, BTreeMap<String, Held>) = (Vec::new(), BTreeMap::new());
     for (change, path, text) in files {
-        let below = text.split_once("\n## Authoritative\n").and_then(|(_, b)| b.split_once("```yaml\n")).and_then(|(_, b)| b.split_once("```\n"))
-            .ok_or(format!("{path}: it holds no rules"))?.0;
+        let below = blocks(text).ok_or(format!("{path}: it holds no rules"))?;
+        let below = below.as_str();
         let lines: Vec<(usize, &str)> = below.lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
             .map(|l| (l.len() - l.trim_start_matches(' ').len(), l.trim())).collect();
         let (names, end) = block(&lines, 0, 0).map_err(|e| format!("{path}: {e}"))?;
@@ -283,6 +291,15 @@ mod tests {
         let text = r#"{"category": "Constraint", "otherwise": "D\u00e9j\u00e0 \"vu\".", "unique": {"fields": ["title", "a: b"], "record": "item"}}"#;
         assert_eq!(r.digest, digest(text.as_bytes()));
         assert_eq!(found.iter().find(|r| r.address == "front").unwrap().digest, digest(br#"{"domain": "shop", "why": "It sells."}"#));
+    }
+
+    #[test]
+    fn a_parent_holds_its_rules_in_several_blocks() {
+        let one = rules(&[("cr_0/CR_0_PARENT_SHOP.md".into(), PARENT.into())]).unwrap();
+        let split = PARENT.replace("why: It sells.\n", "why: It sells.\n```\n\n### Information model\n\n```yaml\n") + "\n### Where test cases start\n\n```yaml\nstarts:\n  nothing:\n    given: nothing\n```\n";
+        let many = rules(&[("cr_0/CR_0_PARENT_SHOP.md".into(), split)]).unwrap();
+        let told = |r: &[Rule]| r.iter().map(|r| (r.address.clone(), r.digest.clone(), r.says.clone())).collect::<Vec<_>>();
+        assert_eq!(told(&one), told(&many));
     }
 
     #[test]
