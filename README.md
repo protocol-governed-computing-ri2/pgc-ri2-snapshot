@@ -55,8 +55,8 @@ $I --release <release package> --trace web_mail_client::DBCS_SEND_MESSAGE
 | `--show <identity>` | Prints one leaf, indented for people |
 | `--serve` | Serves the same answers as a web page on `127.0.0.1:7878`. Add `--port <n>` to choose another. Its **Workflows** page shows one atomic workflow per row, grouped under the subdomain that owns it, with the record types it reads and which of them cross a subdomain, from `platform::PBRO_OPERATIONS` (D44, D66). Its **Authorization** page starts from people. One view shows who may run what: each actor, how the platform knows them, what a grant lets them start, and whether that creates, reads, updates or deletes a record. The other shows who may change the rules: who proposes, who decides and what each decision covers. Each view lists the gaps it finds in the data model |
 | `--new-token <file>` | Writes a new operator token that only its owner can read. Refuses a file that exists |
-| `--release <package>` | Verifies a release package: its identity, every member's digest, that it holds nothing unlisted, each snapshot and the chain, the operator's signatures on a signed platform, `changed`, and each runtime attestation. `--trust <public key file>` names the operator's key; with none, the output names the key that signed. A public copy may withhold the decision logs its `withheld.json` names. It writes nothing |
-| `--release <package> --trace <identity>...` | Verifies the package once, then follows each named artifact of its head to the ledger questions behind it, each with the decision entry that confirmed the answer |
+| `--release <package>` | Verifies a release package: its identity, every member's digest, that it holds nothing unlisted, each snapshot and the chain, the operator's signatures on a signed platform, `changed`, and each runtime attestation. `--trust <public key file>` names the operator's key; with none, the output names the key that signed. It writes nothing |
+| `--release <package> --trace <identity>...` | Verifies the package once, then follows each named artifact of its head to the rules behind it, each with its sentences, the change request that holds it and who approved that change |
 
 Each prints its answer and exits 0, or prints `refused:` and the reason and exits 1. The inspector
 opens a snapshot only after acceptance checks 1 to 5 pass, and refuses any question the snapshot
@@ -115,8 +115,27 @@ The header identifies the open release, its platform, the reader and the
 snapshot digest. A genesis shows platform rules. Open a domain release for
 its workflow rules or a manifest for permitted calls.
 
-**Rules** (`/rules`) lists requirements, conditions, authorizations, guards and
-requests. Choose a category or source artifact in the sidebar. Use **Apply**
+**Rules** (`/rules`) includes domain rules from sealed provenance alongside
+requirements, conditions, authorizations, guards and requests. Choose **All
+coded rules** or a single **Rule code**. Workflow rules use RGNT (Grant),
+RTRG (Trigger), RGUA (Guard), RACT (Action) and RRSP (Response). Shared
+rules use RDEF (Definition), RCON (Constraint), RBAN (Ban), RDTY (Duty)
+and RTRT (Trust). Expand **Rule codes and meanings** to see counts by
+code with the other filters applied. Searching for a code alone selects
+that category exactly.
+
+For example, select system `web_wallet` and code `RGUA` or open
+`/all/latest/rules?scope=web_wallet&code=RGUA` in the store explorer.
+Search by words, rule digest or a complete address such as
+`web_wallet::DBWF_OPEN_ETH_WALLET#RGUA/active_user`. A workflow or domain
+constitution links to each of its rules. Only the owning artifact contributes
+the address. Other artifacts can cite the same provenance. Matching constitution
+rows supply statements where available. Sealed references alone do not contain
+the original rule prose. History can show the same address on several artifact
+versions. Compare patterns groups repeated references and identical digests
+separately.
+
+Choose a category or source artifact in the sidebar. Use **Apply**
 to combine search terms with a system, enforcement stage, evidence type or
 declared gap. Counts show how many entries would match each choice with the
 other filters in effect. The header counts artifact leaves against all leaves,

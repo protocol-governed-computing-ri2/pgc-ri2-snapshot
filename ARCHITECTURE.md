@@ -97,8 +97,8 @@ the package's identity, the digest of every member, that the package holds no fi
 out, each snapshot with acceptance checks 1 to 5, the chain from the head, and the list of changed
 artifacts, and each predecessor release beside it, down the chain (`src/release.rs`). An evidence member is digested on its determinative part, so a rebuild
 gives the same identity. `--trace <identity>...` verifies once, then reads each artifact's provenance in the head, and
-finds each question in the packaged ledger and the entry that confirmed each answer in the packaged
-decision log, each by the identity its header declares. `--view <identity>...` prints the reading
+finds each rule in the packaged change requests, by its address and its digest, with who approved it
+(`src/change_request.rs`). `--view <identity>...` prints the reading
 view of each artifact, written from its leaf alone; `--view <name>` does the same on a sealed snapshot,
 as a read that leaves a record. The package holds no views (D63). `SPECIFICATION.md` §7
 fixes what it holds.

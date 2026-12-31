@@ -78,7 +78,7 @@ impl Store {
             _ => return Err("Unknown release selection".into()),
         };
         let seals = self.selected(history);
-        let filters = if matches!(tab, "kind-index" | "authorization") && !query.is_empty() {
+        let filters = if matches!(tab, "kind-index" | "authorization" | "rules" | "patterns") && !query.is_empty() {
             format!("?{}", esc(query))
         } else {
             String::new()
@@ -268,11 +268,26 @@ fn store_views() {
     for t in ["kinds", "kind-index", "operations", "rules", "patterns"] {
         page(&format!("/all/latest/{t}"));
     }
+    let coded = page("/all/latest/rules?code=ALL");
+    if coded.contains("web_wallet::DBWF_OPEN_ETH_WALLET#RGUA/active_user") {
+        let wallet = page("/all/latest/rules?code=ALL&scope=web_wallet");
+        eprintln!("Wallet coded entries: {}", wallet.matches("<details class=card").count());
+        for code in ["RGNT", "RTRG", "RGUA", "RACT", "RRSP", "RDEF", "RCON", "RBAN", "RDTY", "RTRT"] {
+            assert!(wallet.contains(&format!("#{code}")), "Missing {code}");
+        }
+        let guards = page("/all/latest/rules?code=RGUA&scope=web_wallet");
+        assert!(guards.contains("/all/history/rules?code=RGUA&amp;scope=web_wallet"));
+        assert!(guards.contains("open_eth_wallet_rgua_kind"));
+        assert!(!guards.contains("#RGNT/"));
+        let exact = page("/all/latest/rules?q=web_wallet%3A%3ADBWF_OPEN_ETH_WALLET%23RGUA%2Factive_user");
+        assert_eq!(exact.matches("<details class=card").count(), 1);
+        assert!(exact.contains("web_wallet::DBWF_OPEN_ETH_WALLET#RGUA/active_user"));
+    }
     let unused = page("/all/latest/kind-index?usage=Unused");
     if store.seals.values().any(|s| s.snap.name == "web_contacts.1@signed_federated.0:binding") {
         assert!(unused.contains("<code>DEEO</code>"));
         let workflows = page("/all/history/operations");
-        assert!(workflows.contains("Start paths (4)") && workflows.contains("DEGS_FAIL_NOTICE"));
+        assert!(workflows.contains("Start paths (4)") && workflows.contains("DBWF_FAIL_NOTICE"));
         assert!(workflows.contains("<th>Changes</th>"));
     }
     // Authorization starts from people, keeps its view when the release changes, and shows its gaps

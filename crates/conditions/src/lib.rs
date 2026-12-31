@@ -378,6 +378,82 @@ pub fn parse(text: &str) -> Result<Node, String> {
     }
 }
 
+// ---------- what an expression asks for, before anything evaluates it ----------
+
+/// The values each function takes. `has` takes a field selection, and a comprehension takes a list, a name
+/// and an expression.
+const TAKES: [(&str, usize); 24] = [
+    ("artifacts", 1), ("as_list", 1), ("blank_inside", 1), ("count", 2), ("distinct", 1), ("duplicates", 1), ("flatten", 1), ("get", 2),
+    ("identity_name", 1), ("identity_namespace", 1), ("join", 2), ("keys", 1), ("lookup", 4), ("matches", 2), ("names_in", 1), ("reachable", 2),
+    ("readable", 1), ("references", 2), ("size", 1), ("sorted", 1), ("starts_with", 2), ("string", 1), ("upper", 1), ("values", 1),
+];
+
+const COMPREHENSIONS: [&str; 4] = ["all", "exists", "filter", "map"];
+
+/// The expressions a node holds, in order. The name a comprehension binds is none of them.
+fn within(n: &Node) -> Vec<&Node> {
+    match n {
+        Node::Lit(_) | Node::Var(_) => Vec::new(),
+        Node::List(items) => items.iter().collect(),
+        Node::Map(pairs) => pairs.iter().flat_map(|(k, v)| [k, v]).collect(),
+        Node::Get(x, _) | Node::Not(x) | Node::Neg(x) => vec![x],
+        Node::Index(a, b) | Node::Bin(_, a, b) => vec![a, b],
+        Node::Cond(a, b, c) => vec![a, b, c],
+        Node::Call(name, args) if binds(name, args).is_some() => vec![&args[0], &args[2]],
+        Node::Call(_, args) => args.iter().collect(),
+    }
+}
+
+/// The name a comprehension gives each item of its list.
+fn binds<'a>(name: &str, args: &'a [Node]) -> Option<&'a str> {
+    match args {
+        [_, Node::Var(x), _] if COMPREHENSIONS.contains(&name) => Some(x),
+        _ => None,
+    }
+}
+
+/// Why the evaluator cannot run an expression, whatever its names hold: a function nobody defines, one
+/// with too few or too many values, or a pattern outside the subset.
+fn unready(n: &Node) -> Result<(), String> {
+    if let Node::Call(name, args) = n {
+        match (name.as_str(), args.as_slice()) {
+            ("has", [Node::Get(..)]) => {}
+            ("has", _) => return Err("has() takes a field selection".into()),
+            (x, _) if COMPREHENSIONS.contains(&x) => {
+                binds(x, args).ok_or_else(|| format!("{x}() takes a list, a name and an expression"))?;
+            }
+            (x, _) => match TAKES.iter().find(|(f, _)| *f == x) {
+                None => return Err(format!("unknown function {x}")),
+                Some((_, takes)) if *takes != args.len() => return Err(format!("{x}() takes {takes} values, and gets {}", args.len())),
+                Some(_) => {}
+            },
+        }
+        if let ("matches", Some(Node::Lit(V::Str(p)))) = (name.as_str(), args.get(1)) {
+            pattern(p)?;
+        }
+    }
+    within(n).into_iter().try_for_each(unready)
+}
+
+/// The names an expression takes from outside, each one once, in `found`.
+fn names<'a>(n: &'a Node, bound: &mut Vec<&'a str>, found: &mut std::collections::BTreeSet<&'a str>) {
+    if let Node::Var(x) = n {
+        if !bound.contains(&x.as_str()) {
+            found.insert(x);
+        }
+    }
+    if let Node::Call(name, args) = n {
+        if let Some(x) = binds(name, args) {
+            names(&args[0], bound, found);
+            bound.push(x);
+            names(&args[2], bound, found);
+            bound.pop();
+            return;
+        }
+    }
+    within(n).into_iter().for_each(|x| names(x, bound, found));
+}
+
 // ---------- evaluating an expression ----------
 
 /// What a condition can read, besides its own names.
@@ -683,6 +759,15 @@ fn call(name: &str, a: &[V], ctx: &Ctx) -> Result<V, String> {
             (V::Str(_), other) => return Err(format!("starts_with() needs a string prefix, found {}", short(other, 40))),
             _ => false,
         }),
+        // whether white space stands between two other characters: what stands at either end is no part of it
+        "blank_inside" => V::Bool(st(&arg(0)?, "blank_inside()")?.trim().chars().any(char::is_whitespace)),
+        // whether this evaluator can run a text as an expression, and the names the text takes from outside
+        "readable" => V::Bool(parse(&st(&arg(0)?, "readable()")?).and_then(|n| unready(&n)).is_ok()),
+        "names_in" => {
+            let (n, mut found) = (parse(&st(&arg(0)?, "names_in()")?)?, Default::default());
+            names(&n, &mut Vec::new(), &mut found);
+            V::List(Rc::new(found.into_iter().map(s).collect()))
+        }
         "identity_namespace" => {
             let i = st(&arg(0)?, "identity_namespace()")?;
             s(i.split_once("::").map(|(n, _)| n).ok_or("identity_namespace() needs an identity")?)

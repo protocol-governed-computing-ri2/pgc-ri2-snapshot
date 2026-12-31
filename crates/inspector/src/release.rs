@@ -18,11 +18,6 @@
 //!    predecessor's head, which must lie on its own chain, and lists each artifact whose leaf
 //!    differs between the two heads (RP14).
 //!
-//! **A public copy may withhold the decision logs (RP12).** It keeps `release.json` byte for byte,
-//! so it keeps the release identity, and lists what it withholds in `withheld.json` beside the root.
-//! The verifier accepts a listed member that is absent only when `withheld.json` names it, and only
-//! under `requirements/`. Every member it holds must still match its digest.
-//!
 //! 7. **Attestations.** The package attests at least one runtime (P6). Each attestation is named by
 //!    its runtime's digest, names the head, and names a run record the package holds. That record
 //!    ran against the head and found what the attestation says.
@@ -34,6 +29,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
+use crate::change_request::{self, Rule};
 use pgc_ri2_snapshot_format::{accept, canonical_value, digest, from_canonical, names, signature, Value};
 
 /// The format a package root declares.
@@ -85,18 +81,6 @@ pub fn verify_by(dir: &Path, trusted: Option<&str>) -> Result<String, String> {
         return Err(format!("identity: release.json does not declare format {FORMAT}"));
     }
 
-    // a public copy names what it withholds
-    let withheld: BTreeSet<String> = match std::fs::read(dir.join("withheld.json")) {
-        Err(_) => BTreeSet::new(),
-        Ok(b) => {
-            let w = from_canonical(&b).map_err(|r| format!("withheld: withheld.json: {}", r.0))?;
-            w.get("withheld").map(Value::strs).unwrap_or_default().into_iter().map(String::from).collect()
-        }
-    };
-    if let Some(bad) = withheld.iter().find(|p| !p.starts_with("requirements/")) {
-        return Err(format!("withheld: a public copy withholds only requirements, and it names {bad}"));
-    }
-
     // 2. members
     let mut listed = BTreeSet::new();
     for m in root.get("members").map(Value::list).unwrap_or(&[]) {
@@ -104,13 +88,6 @@ pub fn verify_by(dir: &Path, trusted: Option<&str>) -> Result<String, String> {
         let want = str_of(m, "digest", "members")?;
         if path.starts_with('/') || path.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
             return Err(format!("members: {path} is no path inside the package"));
-        }
-        if withheld.contains(path) {
-            if dir.join(path).exists() {
-                return Err(format!("withheld: {path} is named withheld, and the copy holds it"));
-            }
-            listed.insert(path.to_string());
-            continue;
         }
         let b = read(&dir, path).map_err(|e| format!("members: missing {e}"))?;
         let got = if path.starts_with("evidence/") {
@@ -132,7 +109,7 @@ pub fn verify_by(dir: &Path, trusted: Option<&str>) -> Result<String, String> {
     let mut present = Vec::new();
     files(&dir, &dir, &mut present).map_err(|e| format!("totality: {e}"))?;
     present.sort();
-    if let Some(extra) = present.iter().find(|p| p.as_str() != "release.json" && p.as_str() != "withheld.json" && !listed.contains(p.as_str())) {
+    if let Some(extra) = present.iter().find(|p| p.as_str() != "release.json" && !listed.contains(p.as_str())) {
         return Err(format!("totality: the package holds {extra}, which the root does not list"));
     }
 
@@ -256,64 +233,39 @@ pub fn verify_by(dir: &Path, trusted: Option<&str>) -> Result<String, String> {
         after = format!(", after release {predecessor}");
     }
 
-    let public = if withheld.is_empty() { String::new() } else { format!(", a public copy that withholds {}", withheld.len()) };
-    Ok(format!("verified release {id}: {} members, {} snapshots, {} runtime attested{signed_by}{public}, head {head}{after}", listed.len(), snaps.len(), attested.len()))
+    Ok(format!("verified release {id}: {} members, {} snapshots, {} runtime attested{signed_by}, head {head}{after}", listed.len(), snaps.len(), attested.len()))
 }
 
-/// The requirement files the root lists, by path and text.
+/// The change requests the root lists, by path and text.
 fn requirements(dir: &Path, root: &Value) -> Vec<(String, String)> {
     root.get("members").map(Value::list).unwrap_or(&[]).iter()
         .filter_map(|m| m.get("path").and_then(Value::as_str))
-        .filter(|p| p.starts_with("requirements/") && p.ends_with(".md"))
+        .filter(|p| p.starts_with("requirements/change_requests/") && p.ends_with(".md"))
         .filter_map(|p| std::fs::read_to_string(dir.join(p)).ok().map(|t| (p.to_string(), t)))
         .collect()
 }
 
-/// The decision entry that confirms `digest` for `question`, as its lines.
-fn entry<'a>(log: &'a str, question: &str, digest: &str) -> Option<Vec<&'a str>> {
-    let mut current: Vec<&str> = Vec::new();
-    let mut found = None;
-    for line in log.lines().chain(std::iter::once("- question: end")) {
-        if line.starts_with("- question: ") {
-            if current.first() == Some(&format!("- question: {question}").as_str())
-                && current.iter().any(|l| l.trim() == format!("answer_digest: {digest}")) {
-                found = Some(current.clone());
-            }
-            current.clear();
-        }
-        current.push(line);
-    }
-    found
-}
-
-fn field<'a>(lines: &[&'a str], key: &str) -> Option<&'a str> {
-    let at = lines.iter().position(|l| l.trim_start().starts_with(&format!("{key}:")))?;
-    let v = lines[at].trim_start()[key.len() + 1..].trim();
-    if v == ">-" || v == ">" || v == "|" {
-        lines.get(at + 1).map(|l| l.trim())
-    } else {
-        Some(v)
-    }
-}
-
-/// Trace each named artifact of the package's head back to the ledger questions behind it (P4), in
-/// order, one block each. The package must verify first, once. Each answer an artifact's provenance
-/// names must have an entry in the packaged decision log that confirms it. A refusal names the
-/// artifact it stopped at.
+/// Trace each named artifact of the package's head back to the rules behind it (P4), in order, one block
+/// each. The package must verify first, once. The packaged change requests must hold each rule that an
+/// artifact's provenance names, at its address and with its digest, and the packaged manifest must say who
+/// approved the change that the rule stands in. A refusal names the artifact it stopped at.
 pub fn trace(dir: &Path, identities: &[&str]) -> Result<String, String> {
     verify(dir)?;
     let dir = dir.canonicalize().map_err(|e| e.to_string())?;
     let root = from_canonical(&read(&dir, "release.json")?).map_err(|r| r.0)?;
     let head = str_of(&root, "head", "trace")?;
+    let system = str_of(&root, "system", "trace")?;
     let leaves = accept::artifacts(&names::locate(&dir.join("snapshots"), head)?)?;
+    let rules = change_request::rules(&requirements(&dir, &root)).map_err(|e| format!("trace: {e}"))?;
+    let manifest = String::from_utf8(read(&dir, &format!("requirements/MANIFEST_{}.yaml", system.to_uppercase()))?).map_err(|e| e.to_string())?;
     let mut blocks = Vec::new();
     for identity in identities {
-        blocks.push(trace_one(&dir, &root, head, &leaves, identity).map_err(|why| format!("{identity}: {why}"))?);
+        blocks.push(trace_one(&rules, &manifest, head, &leaves, identity).map_err(|why| format!("{identity}: {why}"))?);
     }
     Ok(blocks.join("\n\n"))
 }
 
-fn trace_one(dir: &Path, root: &Value, head: &str, leaves: &[(String, Value)], identity: &str) -> Result<String, String> {
+fn trace_one(rules: &[Rule], manifest: &str, head: &str, leaves: &[(String, Value)], identity: &str) -> Result<String, String> {
     let (_, leaf) = leaves.iter().find(|(n, _)| n == identity).ok_or(format!("trace: the head holds no artifact {identity}"))?;
     let kind = leaf.str_at(&["envelope", "kind"]).unwrap_or("");
     let mut out = vec![format!("{identity}, of kind {kind}, in head {head}")];
@@ -324,33 +276,18 @@ fn trace_one(dir: &Path, root: &Value, head: &str, leaves: &[(String, Value)], i
         out.push("  the platform's own ledger travels in the platform's release".into());
         return Ok(out.join("\n"));
     }
-    let ledger_id = prov.get("ledger").and_then(Value::as_str).ok_or(format!("trace: {identity} names no ledger"))?;
-    let files = requirements(dir, root);
-    let (ledger_path, ledger) = files.iter().find(|(_, t)| t.lines().any(|l| l.starts_with(&format!("identity: `{ledger_id}`"))))
-        .ok_or(format!("trace: the package holds no ledger {ledger_id}"))?;
-    let public = dir.join("withheld.json").exists();
-    let log = files.iter().find(|(_, t)| t.lines().any(|l| l.starts_with("identity: ") && l.contains(&format!("· ledger `{ledger_id}`"))));
-    match (log, public) {
-        (Some((log_path, _)), _) => out.push(format!("  from the ledger {ledger_id}, {ledger_path}, confirmed in {log_path}")),
-        (None, true) => out.push(format!("  from the ledger {ledger_id}, {ledger_path}; this public copy withholds its decision log")),
-        (None, false) => return Err(format!("trace: the package holds no decision log for {ledger_id}")),
+    let answers = prov.get("from").map(Value::list).unwrap_or(&[]);
+    if answers.is_empty() {
+        return Err(format!("trace: {identity} names no rule"));
     }
-    for a in prov.get("answers").map(Value::list).unwrap_or(&[]) {
-        let q = a.get("question").and_then(Value::as_str).unwrap_or("");
+    for a in answers {
+        let at = a.get("rule").and_then(Value::as_str).unwrap_or("");
         let d = a.get("digest").and_then(Value::as_str).unwrap_or("");
-        let heading = ledger.lines().find(|l| l.starts_with('#') && l.trim_start_matches('#').trim_start().starts_with(&format!("{q} · ")))
-            .map(|l| l.trim_start_matches('#').trim()).ok_or(format!("trace: the ledger asks no question {q}"))?;
-        out.push(format!("  {heading}"));
-        let Some((_, log)) = log else {
-            out.push(format!("    answer {}…, its confirmation withheld", &d[..12]));
-            continue;
-        };
-        let e = entry(log, q, d).ok_or(format!("trace: no entry in the decision log confirms answer {d} to {q}"))?;
-        out.push(format!("    answer {}…, confirmed by {} ({}, {})", &d[..12], field(&e, "confirmed_by").unwrap_or("nobody named"),
-                         field(&e, "confirmation").unwrap_or("?"), field(&e, "origin").unwrap_or("?")));
-        if let Some(said) = field(&e, "designer_said") {
-            out.push(format!("    the designer said: {said}"));
-        }
+        let r = rules.iter().find(|r| r.address == at && r.digest == d).ok_or(format!("trace: no change request in the package holds the rule {at} with the digest {d}"))?;
+        let by = change_request::approved_by(manifest, r.change).ok_or(format!("trace: nobody approved CR_{}, where the rule {at} stands", r.change))?;
+        out.push(format!("  {at} · {}", r.heading));
+        out.push(format!("    in {}, approved by {by}", r.file));
+        out.extend(r.says.iter().map(|s| format!("    {s}")));
     }
     Ok(out.join("\n"))
 }

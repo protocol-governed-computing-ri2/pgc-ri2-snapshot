@@ -14,6 +14,7 @@
 //! a record.
 
 pub mod access;
+pub mod fragments;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -204,44 +205,39 @@ impl Snapshot {
             .unwrap_or_default()
     }
 
-    /// Every operation of one system, found by reference from its workflow, one row each: the
-    /// ingress and egress the workflow names, the contracts its steps go
-    /// through in order, the capabilities that realize them, the bindings of those capabilities, the
-    /// events it announces. An empty list is an absence the ledger decided. Beside the rows: each
-    /// artifact of these kinds in the system that no workflow reaches, and for each column the ledger
-    /// questions its artifacts answer, which are the questions that decide a column's absences.
+    /// Every operation of one system, found by reference from its workflow, one row each: the start
+    /// paths the workflow holds, the components its steps call in order and the evaluator of its check,
+    /// the bindings of those components, and the event it announces. A start path and an event are
+    /// fragments of the workflow, each named by its address. An empty list says that no
+    /// rule gave one. Beside the rows: each artifact of these kinds in the system that no workflow reaches,
+    /// and for each column the rules its artifacts came from.
     fn operations(&self, system: &str) -> (Vec<Value>, Vec<Value>, Value) {
         let own = |id: &String| id.split_once("::").is_some_and(|(ns, _)| ns == system);
         let decl = |id: &str| self.artifacts.get(id).and_then(|a| a.get("declaration"));
         let field = |id: &str, f: &str| decl(id).and_then(|d| d.str_at(&[f])).map(String::from);
-        let naming = |kinds: &[&str], f: &str, targets: &[String]| -> Vec<String> {
-            kinds.iter().flat_map(|k| self.of_kind(k)).filter(|i| field(i, f).is_some_and(|t| targets.contains(&t))).collect()
-        };
         let mut rows = Vec::new();
         let mut reached: BTreeSet<String> = BTreeSet::new();
         for wf in self.of_kind("atomic_workflow").into_iter().filter(own) {
-            let steps: Vec<String> = decl(&wf).and_then(|d| d.get("steps")).map(Value::list).unwrap_or(&[]).iter()
-                .filter_map(|st| st.str_at(&["contract"]).map(String::from)).collect();
-            let capabilities = naming(&["side_effect", "transform"], "realizes", &steps);
-            let bindings = naming(&["domain_realization_binding"], "capability", &capabilities);
-            let ingress: Vec<String> = field(&wf, "ingress").into_iter().collect();
-            let egress: Vec<String> = field(&wf, "egress").into_iter().collect();
-            let announces: Vec<String> = decl(&wf).and_then(|d| d.get("announces")).map(|l| l.strs().into_iter().map(String::from).collect()).unwrap_or_default();
+            let steps: Vec<String> = decl(&wf).and_then(|d| d.get("ST")).map(Value::list).unwrap_or(&[]).iter()
+                .filter_map(|st| st.str_at(&["contract"]).or_else(|| st.str_at(&["check"])).map(String::from)).collect();
+            let bindings: Vec<String> = self.of_kind("domain_realization_binding").into_iter()
+                .filter(|b| field(b, "capability").is_some_and(|c| steps.contains(&c))).collect();
+            let starts: Vec<String> = decl(&wf).and_then(|d| d.get("TI")).map(Value::list).unwrap_or(&[]).iter()
+                .filter_map(|p| p.str_at(&["path"]).map(|n| format!("{wf}#TI/{n}"))).collect();
+            let announces: Vec<String> = decl(&wf).and_then(|d| d.str_at(&["EV", "event"])).map(|n| format!("{wf}#EV/{n}")).into_iter().collect();
             // the workflow's subdomain, and each record type it reads; a read of another subdomain's type is a
             // dependency across subdomains (`6c` §5.3)
             let subdomain = field(&wf, "subdomain").unwrap_or_default();
             let reads: Vec<String> = decl(&wf).and_then(|d| d.at(&["intent", "reads"])).map(|l| l.strs().into_iter().map(String::from).collect()).unwrap_or_default();
             let across: Vec<String> = reads.iter().filter(|r| field(r, "subdomain").unwrap_or_default() != subdomain).cloned().collect();
-            for x in [vec![wf.clone()], ingress.clone(), egress.clone(), steps.clone(), capabilities.clone(), bindings.clone(), announces.clone()].concat() {
+            for x in [vec![wf.clone()], steps.clone(), bindings.clone()].concat() {
                 reached.insert(x);
             }
             let list = |v: Vec<String>| Value::List(v.into_iter().map(|x| s(&x)).collect());
             rows.push(map(vec![
                 ("workflow", s(&wf)),
-                ("ingress", list(ingress)),
-                ("egress", list(egress)),
+                ("starts", list(starts)),
                 ("steps", list(steps)),
-                ("capabilities", list(capabilities)),
                 ("bindings", list(bindings)),
                 ("announces", list(announces)),
                 ("subdomain", s(&subdomain)),
@@ -249,23 +245,20 @@ impl Snapshot {
                 ("reads_across", list(across)),
             ]));
         }
-        let kinds = ["ingress", "egress", "component_contract", "side_effect",
-                     "transform", "domain_realization_binding", "event"];
+        let kinds = ["side_effect", "transform", "domain_realization_binding"];
         let unreached = kinds.iter().flat_map(|k| self.of_kind(k)).filter(|i| own(i) && !reached.contains(i)).map(|i| s(&i)).collect();
-        let columns: [(&str, &[&str]); 7] = [
-            ("workflow", &["atomic_workflow"]), ("ingress", &["ingress"]), ("egress", &["egress"]),
-            ("steps", &["component_contract"]), ("capabilities", &["side_effect", "transform"]),
-            ("bindings", &["domain_realization_binding"]), ("announces", &["event"]),
+        let columns: [(&str, &[&str]); 3] = [
+            ("workflow", &["atomic_workflow"]), ("steps", &["side_effect", "transform"]), ("bindings", &["domain_realization_binding"]),
         ];
         let mut decided = Map::default();
         for (column, kinds) in columns {
-            let mut questions: BTreeSet<String> = BTreeSet::new();
+            let mut rules: BTreeSet<String> = BTreeSet::new();
             for i in kinds.iter().flat_map(|k| self.of_kind(k)).filter(own) {
-                for q in decl(&i).and_then(|d| d.at(&["provenance", "answers"])).map(Value::list).unwrap_or(&[]).iter().filter_map(|a| a.str_at(&["question"])) {
-                    questions.insert(q.to_string());
+                for q in decl(&i).and_then(|d| d.at(&["provenance", "from"])).map(Value::list).unwrap_or(&[]).iter().filter_map(|a| a.str_at(&["rule"])) {
+                    rules.insert(q.to_string());
                 }
             }
-            decided.insert(column.to_string(), Value::List(questions.into_iter().map(|q| s(&q)).collect()));
+            decided.insert(column.to_string(), Value::List(rules.into_iter().map(|q| s(&q)).collect()));
         }
         (rows, unreached, Value::Map(decided))
     }
@@ -506,9 +499,9 @@ impl Snapshot {
         let prefix = format!("{system}::");
         let mut serves: BTreeMap<String, (String, String)> = BTreeMap::new();
         for wf in self.of_kind("atomic_workflow").into_iter().filter(|w| w.starts_with(&prefix)) {
-            for step in self.artifacts[&wf].at(&["declaration", "steps"]).map(Value::list).unwrap_or(&[]) {
-                if let Some(c) = step.str_at(&["contract"]) {
-                    serves.insert(c.to_string(), (wf.clone(), c.to_string()));
+            for step in self.artifacts[&wf].at(&["declaration", "ST"]).map(Value::list).unwrap_or(&[]) {
+                if let (Some(c), Some(name)) = (step.str_at(&["contract"]), step.str_at(&["step"])) {
+                    serves.insert(c.to_string(), (wf.clone(), name.to_string()));
                 }
             }
         }
@@ -538,8 +531,7 @@ impl Snapshot {
             let component = d.str_at(&["capability"]).ok_or_else(|| format!("{binding} binds no capability"))?;
             let cost = |k: &str| match d.get(k) { Some(Value::Int(b)) if *b >= 0 => Ok(*b), _ => Err(format!("{binding} gives no {k}")) };
             let (base, per_record, per_byte) = (cost("base")?, cost("per_record")?, cost("per_byte")?);
-            let realizes = self.artifacts.get(component).and_then(|c| c.str_at(&["declaration", "realizes"])).unwrap_or("");
-            let (workflow, step) = serves.get(realizes).cloned().ok_or_else(|| format!("{component} realizes {realizes}, which no workflow of {system} steps through"))?;
+            let (workflow, step) = serves.get(component).cloned().ok_or_else(|| format!("no workflow of {system} has a step that calls {component}"))?;
             let mut runs = fuel.get(component).cloned().unwrap_or_default();
             runs.sort_unstable();
             let n = runs.len();

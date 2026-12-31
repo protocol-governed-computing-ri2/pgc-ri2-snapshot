@@ -200,7 +200,7 @@ and an artifact's folder that keeps no version any more.
 **A snapshot carries a name for people and its identity for machines** (D42). A release name is
 `<platform>.<n>` for a platform, or `<domain>.<m>@<platform>.<n>` for a domain on a platform. A
 platform number counts that platform's releases. A domain number is the change request the release
-builds: `0` for the full ledger, `n` for `CR_n`. A seal's name adds the part it seals:
+builds: `0` for `CR_0`, `n` for `CR_n`. A seal's name adds the part it seals:
 `signed_federated.0:policy`, `web_shop.0@signed_federated.0:binding`. A proposal names its release, and each seal adds the
 first part it changes.
 
@@ -329,7 +329,13 @@ Common Expression Language (CEL). Every expression in the subset is valid CEL.
   `starts_with`, `identity_name`, `identity_namespace`, `references(declaration, skip)`, `artifacts(kind)`, and
   `reachable(edges, starts)`, which gives every value reached from `starts` along a list of
   `[from, to]` pairs, the starts first.
-- **Matching text:** `text.matches(pattern)`, with a pattern from the subset below.
+- **Matching text:** `text.matches(pattern)`, with a pattern from the subset below. `blank_inside(text)`
+  says whether white space of any kind stands inside a text, between two other characters. White space is what
+  Unicode's property `White_Space` holds, so a tab, a line break and a no-break space count too.
+- **Reading an expression without evaluating it:** `readable(text)` says whether an evaluator can run a text as
+  an expression: it parses, each function in it exists and gets as many values as it takes, and each pattern
+  written in it lies in the subset below. `names_in(text)` gives the names it takes from outside, sorted, and
+  leaves out the name a comprehension binds.
 
 ### 6.4 Three rules of its own
 
@@ -362,15 +368,14 @@ themselves, with no regular expression library, so they cannot drift apart.
 
 ### 6.6 Domain rules
 
-**A domain's rules use the same language.** The worker writes each rule in the ledger's `rule`
-question, and the ledger checker (`tools/ledger/check_ledger.py`) checks it before anything is generated:
+**A domain's rules reach the machine in the same language.** People write each rule in named fields. The generator
+(`tools/rules/generate.py`) turns it into a condition, and construction holds each condition to these points:
 
 - **Typed inputs.** A rule reads only inputs its operation declares, and calls `matches` only on an
   input whose type is text.
-- **One evaluator.** The run-case generator evaluates a domain rule against its cases, and the runtime
-  evaluates it against each request. Construction and the runtime share one evaluator,
+- **One evaluator.** The runtime evaluates a domain rule against each request. Construction and the runtime share one evaluator,
   `pgc-ri2-conditions` in `pgc-ri2-snapshot/crates/conditions` (D25). It is a door of the platform, with
-  a realization binding of its own, and it realizes every check contract (D169).
+  a realization binding of its own, and it realizes every check step (D169).
 
 ### 6.7 The shared cases
 
@@ -394,8 +399,8 @@ people read** (D63).
 <release identity>/
 ├── release.json        the package root
 ├── snapshots/          the chain of seals, each in the folder its name gives, and names.json
-├── requirements/       the domain's dossier, and the ledger template it answers
-├── verification/       the run cases, the derivation record and any planted module
+├── requirements/       the domain's change requests, with their rules, and the manifest with each approval
+├── verification/       the cases that the rules give
 ├── evidence/           the record of each seal, component check and run
 └── attestations/       each runtime the run cases ran on, with what it found
 ```
@@ -407,24 +412,19 @@ people read** (D63).
   `snapshots/names.json` binds each name to its identity. As in the store, each artifact and
   component sits once, in its governed unit's folder, under the release that first sealed it (D43, D61). The head, the binding seal, is the snapshot that
   runs. The others prove how the head was reached.
-- **`requirements/`** holds the files that the domain's dossier index lists, byte for byte: its
-  ledgers, decision log and change requests (D62). Beside them sits the index,
-  cut at the release's change request, and the ledger template the ledger answers.
-- **`verification/`** holds the domain's run cases and its derivation record, so anyone can rerun
-  every case against the head. A run case that plants a defective component needs that component, so
-  `verification/planted/` holds each one the build used, beside its case file.
-- **`evidence/`** holds the construction record of each of the domain's three seals, the record of
-  each component check, and the record of the run cases.
+- **`requirements/`** holds the domain's change requests up to the release's own, each in its folder under
+  `change_requests/`: the parent, a child for each workflow, and the bindings. Beside them sits the manifest,
+  `MANIFEST_<DOMAIN>.yaml`, cut at the release's change request, with the owner's approval of each one.
+- **`verification/`** holds the cases that the rules give: `RUN_CASES_<DOMAIN>.json`, which anyone can rerun, and
+  `STORE_CASES_<DOMAIN>.json`, which says what each store then holds.
+- **`evidence/`** holds the record of each seal, each component check and the run of the cases.
+- **`attestations/`** holds one attestation for each runtime the cases ran on: the runtime's name and digest,
+  the head, the run record and what it found.
 
-- **`attestations/`** holds one attestation per runtime, named by the SHA-256 of its binary
-  (P6). It names the head the runtime ran, the record of the run cases by its determinative digest, and the
-  record's result, such as `19_of_19_pass`. A runtime digest stays outside the snapshot, because one
-  snapshot runs on many runtimes.
+**The rules in the package give its artifacts.** The generator reads `requirements/` as it reads a dossier, so anyone
+can build the domain again from the package and compare it with the head.
 
-**The requirements stand at the release's change request.** A release for change request `n`
-holds the index's files for each change request through `n`, plus the index's other files byte
-for byte. It also holds the decision log as it stood at `n`. The log only grows, so it ends with
-the last entry at or before change request `n`. The release's identity stays fixed as later change
+**The requirements stand at the release's change request.** The release's identity stays fixed as later change
 requests arrive.
 
 **The inspector draws reading views on demand.** `inspect --release <package> --view <identity>...` prints
@@ -444,7 +444,7 @@ the snapshot format fixes:
 | Field | Holds |
 |---|---|
 | `format` | `pgc-ri2-release-v0` |
-| `domain` | the domain's namespace, such as `web_shop` |
+| `system` | the domain's namespace, such as `web_shop` |
 | `name` | the release name, the head's name without its part, such as `web_shop.0@signed_federated.0` |
 | `predecessor` | the previous release's identity, or `none` for the first |
 | `predecessor_head` | the predecessor's head, only in a later release. The release's own chain passes through it |
@@ -464,18 +464,17 @@ release lists every artifact of its head.
 
 ### 7.3 The builder
 
-**The build packages a domain as its eighth stage.** `--package <dir>` writes the package into
+**`seal_and_run.py --package <dir>` packages each release that it seals and runs.** It writes the package into
 `<dir>/<release identity>/` and prints `release <identity>`:
 
 ```text
-python3 -I tools/build.py domain <domain folder> --platform <platform folder> --workspace <dir> --package <dir>
+python3 -I tools/rules/checks/seal_and_run.py <workspace> <new scratch folder> <folder that the generator wrote>... --package <dir> --dossier <the domain's dossier>
 ```
 
-The build knows each record it caused, because construction and the checks print each one's digest.
-It hands them to `tools/release/snapshot_to_package.py`, with the head, and the predecessor release when it
-builds a change request (`--change`, `--predecessor`). The builder walks the chain from the head
-through each root's `baseline`. Every other file follows from the domain's name. It reads only the
-folders it was given, and writes `release.json` last.
+The first folder is release 0, and each other one builds on the release before it. A release whose case fails gets no
+package. The tool knows each record it caused, because construction and the checks print each one's digest. It hands
+them to `tools/release/snapshot_to_package.py`, with the head and the release before it. The builder walks the chain from the
+head through each root's `baseline`. It reads only the folders it was given, and writes `release.json` last.
 
 ### 7.4 The verifier
 
@@ -507,39 +506,28 @@ in order:
 
 The verifier refuses at the first failure and names the check and the member. It only reads.
 
-**A public copy may withhold the decision logs (RP12).** A decision log holds people's names and
-their own words. `tools/release/package_to_public_copy.py` copies a package and removes each
-requirement whose header declares a decision log. It lists the removed paths in `withheld.json`
-beside the root.
-
-The copy keeps `release.json` byte for byte, so it keeps the release identity. The root still lists
-each withheld log by digest, so anyone holding the full package can show that a withheld log is the
-one the release names.
-
-The verifier accepts an absent member only when `withheld.json` names it, and only under
-`requirements/`. A trace from a public copy still names each question, and says that its
-confirmation is withheld.
-
-**The inspector traces an artifact back to the ledger (P4).** `inspect --release <package> --trace
-<identity>` verifies the package first. Then it reads the artifact's `provenance` in the head:
-- for a domain artifact, each answer by question and digest;
+**The inspector traces an artifact back to its rules (P4).** `inspect --release <package> --trace
+<identity>...` verifies the package first. Then it reads the artifact's `provenance` in the head:
+- for a domain artifact, each rule by its address, such as `RGNT/person`, and the digest of what the rule holds;
 - for a platform artifact, the seed and its items.
 
-For each answer it shows:
-- the question's heading in the packaged ledger;
-- who confirmed the answer, and how;
-- the designer's own words, from the packaged decision log.
+For each rule it shows:
+- its address and its heading;
+- the change request that holds it, and who approved that change;
+- the rule's sentences.
 
-It finds the ledger and the decision log by the identity each one's header declares. It refuses an
-answer that no decision entry confirms. Every generated domain artifact carries its provenance, the
-domain constitution included, which names one answer per rule of O-2.
+It reads the rules in the packaged change requests and works out the digest of each. It refuses a rule that no
+packaged change request holds at that address with that digest, and a rule in a change that nobody approved.
+
+The digest is the SHA-256 of the rule as JSON: names sorted, `, ` and `: ` between parts, and every letter outside
+ASCII escaped.
 
 ### 7.5 What the tests show
 
 `tools/tests/release_cases.py` runs on a package the regression builds:
 
 - **The package verifies and runs from an empty folder.** The test copies the package into a new
-  folder, verifies it, and reruns every run case against its head. Every case passes.
+  folder, verifies it, and reruns every case against its head. Every case passes.
 - **Verification refuses each altered member.** Each forged copy fails exactly one check:
 
   | Forged copy | Refused under |
@@ -551,19 +539,19 @@ domain constitution included, which names one answer per rule of O-2.
   | the root's bytes changed | identity |
   | a snapshot of the chain removed, and the root rewritten without it | snapshots |
   | the root rewritten to leave an artifact out of `changed` | changed |
+  | a signature left out or altered | signatures |
+  | a release before it altered or left out | predecessor |
 
-- **Every domain artifact traces to a confirmed answer.** The test traces each artifact of the
-  domain in the head.
+- **Every domain artifact traces to its rules.** The test traces each artifact of the domain in the head. A copy with
+  one changed rule and a rewritten root verifies, and its trace is refused.
+- **The rules in the package give what it holds.** The generator builds the domain from the package's change requests
+  alone. It gives every artifact of the head and every case in the package, byte for byte in canonical form. A
+  binding of a component stands apart: the component's build and check give it, and the trace ties it to its rules.
 - **The package attests the runtime that reran it.** The attestation named by the `run-cases`
   binary's digest is in the package. A forged attestation that claims a result its record does not
   hold is refused under `attestations`.
-- **A public copy verifies and keeps the identity.** Its trace names each question, with the
-  confirmation withheld. A copy that withholds a snapshot file, or that names a log withheld and
-  still holds it, is refused under `withheld`.
 - **An evidence record's observational part may change.** A copy that changes a record's time still
   verifies.
-- **A rebuild reproduces the identity.** A second build of a release into another
-  folder gives the same release identity.
 
 ### 7.6 The published identity
 

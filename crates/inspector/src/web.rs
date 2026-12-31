@@ -428,7 +428,7 @@ impl Page<'_> {
     }
 
     /// One table per system: a row per workflow, a column per kind, each cell the artifacts the
-    /// workflow reaches by reference, and a dash where the ledger decided there are none.
+    /// workflow reaches by reference, and a dash where the rules decided there are none.
     fn operations(&mut self, base: &str) -> Result<(String, String), String> {
         let mut systems: Vec<String> = Vec::new();
         for wf in self.identities("atomic_workflow")? {
@@ -443,24 +443,21 @@ impl Page<'_> {
             if ids.is_empty() { "<span class=muted>—</span>".to_string() } else { ids.iter().map(|i| short(i)).collect::<Vec<_>>().join("<br>") }
         };
         // Keep admission separate from realization. Only follow declared reads.
-        let mut starts = BTreeMap::<String, String>::new();
-        if !systems.is_empty() && self.vocabulary()?.get("vocabulary").is_some_and(|v|
-            v.list().iter().any(|e| authored(e) && e.str_at(&["kind"]) == Some("grant_set"))) {
-            for id in self.identities("grant_set")? {
-                let answer = self.artifact_read(&id)?;
-                let wf = answer.str_at(&["declaration", "workflow"]).ok_or("Grant set missing workflow")?;
-                let grants = answer.at(&["declaration", "grants"]).ok_or("Missing grants")?.list();
-                let section = starts.entry(wf.to_owned()).or_default();
-                section.push_str(&format!("<details><summary>Start paths ({})</summary>{}", grants.len(), short(&id)));
-                for g in grants {
-                    let name = esc(g.str_at(&["grant"]).unwrap_or(""));
-                    let reason = esc(g.str_at(&["reason"]).unwrap_or(""));
-                    section.push_str(&format!("<p><b>{name}</b> · {reason}</p><pre>{}</pre>", esc(&pretty(g))));
+        let start_paths = |declaration: &Value| {
+            let of = |code: &str| declaration.at(&["declaration", code]).map(Value::list).unwrap_or_default();
+            let mut section = format!("<details><summary>Start paths ({})</summary>", of("TI").len());
+            for p in of("TI") {
+                let name = p.str_at(&["path"]).unwrap_or("");
+                let grant = of("GS").iter().find(|g| g.str_at(&["path"]) == Some(name));
+                let reason = grant.and_then(|g| g.str_at(&["reason"])).unwrap_or("");
+                section.push_str(&format!("<p><b>{}</b> · {}</p>", esc(name), esc(reason)));
+                for (code, entry) in [("TI", Some(p)), ("GS", grant)] {
+                    section.push_str(&entry.map(|e| format!("<pre>{code} {}</pre>", esc(&pretty(e)))).unwrap_or_default());
                 }
-                section.push_str("</details>");
             }
-        }
-        let mut body = String::from("<p class=muted>Each row shows one atomic workflow under its owning subdomain. Follow its references to ingress, egress, step contracts, components and announced events. Expand Start paths under a workflow to see its grants, or open <a href='./authorization'>Authorization</a> to start from the people. Realization shows the bindings of components. A dash means no reference was returned in this seal. Law N1 makes each name mirror the reference behind it.</p>");
+            section + "</details>"
+        };
+        let mut body = String::from("<p class=muted>Each row shows one atomic workflow under its owning subdomain, and the event it announces. Follow its references to the components its steps call and to their bindings. Expand Start paths under a workflow to see each path and its grant, or open <a href='./authorization'>Authorization</a> to start from the people. Realization shows the bindings of components. A dash means no reference was returned in this seal. Law N1 names each binding after the component it binds.</p>");
         if systems.is_empty() {
             body.push_str("<p>This snapshot holds no workflow.</p>");
         }
@@ -483,14 +480,12 @@ impl Page<'_> {
                 let title = if sd.is_empty() { "<span class=muted>no subdomain</span>".to_string() } else { format!("Subdomain {}", short(sd)) };
                 let count = rows.iter().filter(|r| r.str_at(&["subdomain"]).unwrap_or("") == sd).count();
                 let total = rows.len();
-                body.push_str(&format!("<h3>{title} <span class=muted>· {count} of {total} workflows</span></h3><table><tr>{}{}{}{}{}{}{}<th>Reads</th><th>Changes</th></tr>",
-                    head("Workflow", "workflow"), head("Ingress", "ingress"), head("Egress", "egress"),
-                    head("Steps", "steps"), head("Components", "capabilities"), head("Realization", "bindings"), head("Events", "announces")));
+                body.push_str(&format!("<h3>{title} <span class=muted>· {count} of {total} workflows</span></h3><table><tr>{}{}{}<th>Event</th><th>Reads</th><th>Changes</th></tr>",
+                    head("Workflow", "workflow"), head("Steps", "steps"), head("Realization", "bindings")));
                 for r in rows.iter().filter(|r| r.str_at(&["subdomain"]).unwrap_or("") == sd) {
-                    for f in ["steps", "capabilities"] {
-                        for i in r.get(f).map(|l| l.strs()).unwrap_or_default() {
-                            *seen.entry(i.to_string()).or_default() += 1;
-                        }
+                    // the platform's own evaluator runs every check, so it is no sharing of the domain's
+                    for i in r.get("steps").map(|l| l.strs()).unwrap_or_default().into_iter().filter(|i| i.starts_with(&format!("{sys}::"))) {
+                        *seen.entry(i.to_string()).or_default() += 1;
                     }
                     let wf = r.str_at(&["workflow"]).ok_or("Missing workflow")?;
                     let declaration = self.artifact_read(wf)?;
@@ -505,12 +500,8 @@ impl Page<'_> {
                         reads.iter().map(|i| if across.contains(i) { format!("{} <span class=muted>across subdomains</span>", short(i)) } else { short(i) }).collect::<Vec<_>>().join("<br>")
                     };
                     body.push_str(&format!(
-                        "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{changes}</td></tr>",
-                        {
-                            let paths = starts.get(wf).map(String::as_str).unwrap_or("<small>No grant set in this view</small>");
-                            format!("{}{paths}", short(wf))
-                        },
-                        cell(r.get("ingress")), cell(r.get("egress")), cell(r.get("steps")), cell(r.get("capabilities")),
+                        "<tr><td>{}{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{changes}</td></tr>",
+                        short(wf), start_paths(&declaration), cell(r.get("steps")),
                         cell(r.get("bindings")), cell(r.get("announces")), reads_cell
                     ));
                 }
@@ -722,6 +713,7 @@ impl Page<'_> {
             body.push_str(&format!(r#"<a href="./rules?source={}">Browse rules from this artifact →</a>"#, esc(id)));
         }
         let decl = a.get("declaration").cloned().unwrap_or(Value::List(vec![]));
+        rules::artifact_links(&mut body, id, &kind, &decl);
         if kind == "platform_constitution" || kind == "domain_constitution" {
             body.push_str(&rows(id, &decl));
         }
@@ -750,8 +742,8 @@ impl Page<'_> {
             for r in a.get("steps").map(Value::list).unwrap_or(&[]) {
                 let n = |k: &str| match r.get(k) { Some(Value::Int(i)) => i.to_string(), _ => String::new() };
                 body.push_str(&format!(
-                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}%</td></tr>",
-                    short(r.str_at(&["workflow"]).unwrap_or("")), short(r.str_at(&["step"]).unwrap_or("")), short(r.str_at(&["component"]).unwrap_or("")),
+                    "<tr><td>{}</td><td><code>{}</code></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}%</td></tr>",
+                    short(r.str_at(&["workflow"]).unwrap_or("")), esc(r.str_at(&["step"]).unwrap_or("")), short(r.str_at(&["component"]).unwrap_or("")),
                     n("runs"), n("median"), n("p95"), n("max"), n("base"), n("per_record"), n("per_byte"), n("peak_percent")));
             }
             body.push_str("</table>");
@@ -764,7 +756,7 @@ impl Page<'_> {
     /// nothing from it.
     fn members(&mut self, scoped: bool) -> Result<(String, String), String> {
         let manifests = self.identities("manifest")?;
-        let mut body = String::from("<p class=muted>A federation composes domain releases. Its manifest names each member by its release and by the identity of the release's executable seal, and lists the services one member may ask of another. Each member keeps its own ledger, snapshot chain and owner.</p>");
+        let mut body = String::from("<p class=muted>A federation composes domain releases. Its manifest names each member by its release and by the identity of the release's executable seal, and lists the services one member may ask of another. Each member keeps its own rules, snapshot chain and owner.</p>");
         if manifests.is_empty() {
             body.push_str("<p>This snapshot holds no manifest.</p>");
         }
