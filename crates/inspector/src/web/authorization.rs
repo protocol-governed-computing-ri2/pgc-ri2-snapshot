@@ -247,17 +247,17 @@ impl Page<'_> {
                         effects.push(Effect { verb, record, says });
                     }
                 }
-                guards.extend(list(&wf, &["GD"]).iter().map(|g| list(g, &["any_of"]).to_vec()));
+                guards.extend(list(&wf, &["GD"]).iter().filter(|g| g.get("any_of").is_some()).map(|g| list(g, &["any_of"]).to_vec()));
+                let tests: usize = list(&wf, &["GD"]).iter().map(|g| list(g, &["tests"]).len()).sum();
+                if tests > 0 {
+                    limits.push(format!("Must pass {}", to(base, &workflow, &format!("{} of what they give", count(tests, "test")))));
+                }
                 if let Some((source, decl)) = constitutions.get(owner(&workflow)) {
                     for s in list(decl, &["separations"]) {
                         if strs(s, &["operations"]).contains(&operation.as_str()) {
                             let own = if field(s, "own_record") == "refused" { "Never on their own record" } else { "Their own record is allowed" };
                             limits.push(format!("{own} {}", to(base, source, &esc(field(s, "requirement")))));
                         }
-                    }
-                    let rules = list(decl, &["conditions"]).iter().filter(|c| field(c, "operation") == operation).count();
-                    if rules > 0 {
-                        limits.push(format!("Must pass {}", to(base, source, &format!("{} of the domain", count(rules, "rule")))));
                     }
                 }
                 for a in &who {

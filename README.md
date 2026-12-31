@@ -130,7 +130,7 @@ Search by words, rule digest or a complete address such as
 `web_wallet::DBWF_OPEN_ETH_WALLET#RGUA/active_user`. A workflow or domain
 constitution links to each of its rules. Only the owning artifact contributes
 the address. Other artifacts can cite the same provenance. Matching constitution
-rows supply statements where available. Sealed references alone do not contain
+rows and the workflow's own guards supply statements where available. Sealed references alone do not contain
 the original rule prose. History can show the same address on several artifact
 versions. Compare patterns groups repeated references and identical digests
 separately.

@@ -135,6 +135,17 @@ fn collect(out: &mut Vec<Rule>, origin: &str, id: &str, kind: &str, decl: &Value
     for g in list("GD") {
         let at = list("ST").iter().position(|s| field(s, "step") == field(g, "step"));
         let title = format!("Step {} · {}", at.map_or(0, |i| i + 1), field(g, "step"));
+        // each test of what the caller gives is a guard of its own, named as a refusal names it
+        for t in g.get("tests").map(Value::list).unwrap_or_default() {
+            let key = match t.str_at(&["constitution"]) {
+                Some(law) => format!("{law}#{}", field(t, "guard")),
+                None => format!("{id}#GD/{}/{}", field(g, "step"), field(t, "guard")),
+            };
+            add("Workflow guards", &key, format!("{title} · {}", field(t, "guard").replace('_', " ")), t, vec![]);
+        }
+        if g.get("tests").is_some() {
+            continue;
+        }
         add("Workflow guards", op, title, &beside(g, at.map(|i| &list("ST")[i])), vec![]);
     }
     for sep in list("separations") {

@@ -371,8 +371,10 @@ themselves, with no regular expression library, so they cannot drift apart.
 **A domain's rules reach the machine in the same language.** People write each rule in named fields. The generator
 (`tools/rules/generate.py`) turns it into a condition, and construction holds each condition to these points:
 
-- **Typed inputs.** A rule reads only inputs its operation declares, and calls `matches` only on an
-  input whose type is text.
+- **What a rule reads.** A guard in a workflow's `GD` reads the entries that workflow takes. A test that a constitution
+  shares reads `value`, the one entry that a workflow runs it on. A condition on an event reads that event.
+- **Typed inputs.** A rule calls `matches` only on an entry whose type is text.
+- **An empty entry.** A shared test passes over an entry that its workflow lets the caller leave empty.
 - **One evaluator.** The runtime evaluates a domain rule against each request. Construction and the runtime share one evaluator,
   `pgc-ri2-conditions` in `pgc-ri2-snapshot/crates/conditions` (D25). It is a door of the platform, with
   a realization binding of its own, and it realizes every check step (D169).

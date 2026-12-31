@@ -106,7 +106,7 @@ fixes what it holds.
 ## 6. One condition language, two readers
 
 A constitution states each rule that spans artifacts as a condition. A domain states its rules the
-same way. The conditions crate evaluates a small subset of the Common
+same way: a shared one in its constitution, and a workflow's own in the workflow. The conditions crate evaluates a small subset of the Common
 Expression Language: every expression it accepts is valid CEL. Construction applies constitutions
 with it, and the runtime evaluates domain rules with it, **so both read every rule the same way.**
 
