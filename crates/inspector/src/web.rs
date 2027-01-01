@@ -251,7 +251,7 @@ fn route(snap: &Snapshot, target: &str, principal: &str, evidence: &Path, scoped
     let mut page = Page { snap, used: Vec::new(), principal, evidence };
     let built = match path.as_str() {
         "/" => page.overview(),
-        "/concerns" => page.concerns(),
+        "/concerns" => page.concerns("."),
         "/kinds" => page.kinds(),
         "/kind-index" => page.kind_index(query),
         "/operations" => page.operations("."),

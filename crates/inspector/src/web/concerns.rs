@@ -138,7 +138,8 @@ struct Held {
 }
 
 impl Page<'_> {
-    pub(super) fn concerns(&mut self) -> Result<(String, String), String> {
+    /// The page, with its links under `base`: this seal's own pages, or the seal's pages from the view of all systems.
+    pub(super) fn concerns(&mut self, base: &str) -> Result<(String, String), String> {
         let catalog = CATALOG.get().ok_or("nobody gave this server the concerns: start it with --concerns <file>")?;
         let vocabulary = self.vocabulary()?;
         let mut held: BTreeMap<String, Held> = BTreeMap::new();
@@ -164,7 +165,7 @@ impl Page<'_> {
         for (title, places) in [("The concerns", &catalog.concerns), ("The frame", &catalog.frame)] {
             body.push_str(&format!("<h2>{title}</h2><table><tr><th></th><th>The question it answers</th><th>Policy</th><th>Behavior</th><th>Binding</th></tr>"));
             for p in places {
-                body.push_str(&format!("<tr><td><a href=\"./concerns#{n}\"><b>{n}</b></a></td><td>{}</td>", esc(&p.asks), n = esc(&p.name)));
+                body.push_str(&format!("<tr><td><a href=\"./concerns#{}\"><b>{}</b></a></td><td>{}</td>", self.anchor(p), esc(&p.name), esc(&p.asks)));
                 for track in ["policy", "behavior", "binding"] {
                     let mut cell: Vec<String> = p.kinds.iter().filter_map(|k| Some((k, held.get(k).filter(|h| h.track == track)?)))
                         .map(|(k, h)| format!("<a href=\"./kind/{}\">{}</a>: {}", esc(k), spaced(k), h.ids.len())).collect();
@@ -180,12 +181,20 @@ impl Page<'_> {
         for p in catalog.concerns.iter().chain(&catalog.frame) {
             body.push_str(&self.place(p, catalog, &held, split.as_ref(), &laws));
         }
+        for page in ["kind", "artifact"] {
+            body = body.replace(&format!("href=\"./{page}/"), &format!("href=\"{base}/{page}/"));
+        }
         Ok(("Concerns".into(), body))
+    }
+
+    /// Where a concern stands on the page. It names the seal too, because one page may show several platforms.
+    fn anchor(&self, p: &Place) -> String {
+        format!("{}-{}", self.snap.identity.get(..12).unwrap_or(""), esc(&p.name))
     }
 
     /// One concern: its question, what the seal holds for it, its rules, and what no artifact states yet.
     fn place(&self, p: &Place, catalog: &Catalog, held: &BTreeMap<String, Held>, split: Option<&(String, Value)>, laws: &[String]) -> String {
-        let mut out = format!("<h2 id=\"{n}\">{n}</h2><p>{}</p>", esc(&p.asks), n = esc(&p.name));
+        let mut out = format!("<h2 id=\"{}\">{}</h2><p>{}</p>", self.anchor(p), esc(&p.name), esc(&p.asks));
         let mut rows = String::new();
         for (kind, h) in p.kinds.iter().filter_map(|k| Some((k, held.get(k)?))) {
             let links = h.ids.iter().map(|i| link(i)).collect::<Vec<_>>().join("<br>");

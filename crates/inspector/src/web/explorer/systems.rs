@@ -1,10 +1,11 @@
 //! Federate permitted reads without manufacturing a new snapshot.
-use super::super::{authorization, kind_index};
+use super::super::{authorization, concerns, kind_index};
 use super::{BTreeMap, BTreeSet, Path, Seal, Store, Value, document, esc, names, rules};
 use std::fmt::Write;
 
-const TABS: [(&str, &str); 7] = [
+const TABS: [(&str, &str); 8] = [
     ("", "All Systems"),
+    ("concerns", "Concerns"),
     ("kinds", "Kinds map"),
     ("kind-index", "Kind index"),
     ("authorization", "Authorization"),
@@ -84,7 +85,7 @@ impl Store {
             String::new()
         };
         let mut nav = String::new();
-        for (t, label) in TABS {
+        for (t, label) in TABS.into_iter().filter(|(t, _)| *t != "concerns" || concerns::given()) {
             let active = if t == tab { " aria-current=page" } else { "" };
             write!(nav, r#"<a href="./{t}"{active}>{label}</a>"#).unwrap();
         }
@@ -101,7 +102,7 @@ impl Store {
             }
         }
         write!(body,r#"</div><a href="/seals#compare">Compare seals</a></div><p class=muted>{} selected seals including manifests. Each system is selected independently.{}</p>"#,seals.len(),
-            if matches!(tab, "authorization" | "operations") { "" } else { " The index, map and rules count shared versions once per digest. Open a manifest’s family rules for its pinned releases." }).unwrap();
+            if matches!(tab, "authorization" | "concerns" | "operations") { "" } else { " The index, map and rules count shared versions once per digest. Open a manifest’s family rules for its pinned releases." }).unwrap();
         if self.indexed > self.seals.len() {
             body.push_str("<p>Some indexed seals are unavailable to this operator.</p>");
         }
@@ -180,6 +181,12 @@ impl Store {
                         inventory,
                         ids,
                     });
+                }
+                "concerns" => {
+                    if seal.scope() == "Platform" {
+                        let (_, html) = page.concerns(&format!("/s/{}", snap.identity))?;
+                        write!(body, "<p class=seal>{}</p>{html}", seal.link(&snap.name)).unwrap();
+                    }
                 }
                 "operations" => {
                     if seal.scope() == "Domain" {
@@ -277,7 +284,7 @@ fn store_views() {
         }
         let guards = page("/all/latest/rules?code=RGUA&scope=web_wallet");
         assert!(guards.contains("/all/history/rules?code=RGUA&amp;scope=web_wallet"));
-        assert!(guards.contains("open_eth_wallet_rgua_kind"));
+        assert!(guards.contains("web_wallet::DBWF_OPEN_ETH_WALLET#RGUA/kind"));
         assert!(!guards.contains("#RGNT/"));
         let exact = page("/all/latest/rules?q=web_wallet%3A%3ADBWF_OPEN_ETH_WALLET%23RGUA%2Factive_user");
         assert_eq!(exact.matches("<details class=card").count(), 1);

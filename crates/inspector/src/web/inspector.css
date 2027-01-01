@@ -137,6 +137,10 @@ small{color:var(--warn);background:var(--sand);border-radius:5px;font-size:12px;
 .kind-index details[open] summary::before{content:"− "}
 .kind-index details a{display:block;margin-top:4px}
 .kind-index details+details{margin-top:6px}
+.kind-index .lane th{padding:22px 12px 9px;background:var(--wash);color:var(--accent);font-size:15px;font-weight:650}
+.kind-index .lane th::first-letter{text-transform:uppercase}
+.kind-index .lane span{margin-left:10px;color:var(--muted);font-size:12px;font-weight:500}
+.kind-index thead+tbody+tbody .lane th{padding-top:9px}
 @media(min-width:1100px){.filters.kind-controls{grid-template-columns:1.4fr 1.4fr repeat(4,1fr) auto}}
 .matrix-scroll{overflow-x:auto}.matrix-scroll .chip{white-space:nowrap;margin-bottom:5px}.matrix-scroll table{width:100%}
 .matrix-scroll th:first-child{min-width:12rem;white-space:nowrap;overflow-wrap:normal}
