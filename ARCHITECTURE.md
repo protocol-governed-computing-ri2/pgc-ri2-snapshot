@@ -177,6 +177,7 @@ crates/
         lib.rs          the declared reads
         web.rs          the local web page
         web/explained.rs  the explanations that `--explain` names, each shown only beside its exact condition
+        web/concerns.rs  the platform by its concerns, from the catalog that `--concerns` names and the seal's reads
 ```
 
 ## 10. Rules this repo enforces

@@ -21,11 +21,13 @@ use pgc_ri2_snapshot_inspector::access::{same_token, UNIDENTIFIED};
 use pgc_ri2_snapshot_inspector::{canonical_text, map, pretty, Inputs, Snapshot};
 
 mod authorization;
+mod concerns;
 mod explained;
 mod rules;
 mod kind_index;
 mod explorer;
 
+pub use concerns::load as concerns;
 pub use explained::load as explain;
 
 type Response = (&'static str, &'static str, String);
@@ -249,6 +251,7 @@ fn route(snap: &Snapshot, target: &str, principal: &str, evidence: &Path, scoped
     let mut page = Page { snap, used: Vec::new(), principal, evidence };
     let built = match path.as_str() {
         "/" => page.overview(),
+        "/concerns" => page.concerns(),
         "/kinds" => page.kinds(),
         "/kind-index" => page.kind_index(query),
         "/operations" => page.operations("."),
@@ -373,8 +376,11 @@ fn layout(title: &str, body: &str, page: Option<(&str, &Snapshot, &str, bool)>) 
             nav.push_str(&format!(r#"<a href="/family/{}/rules">Family rules</a>"#, snap.identity));
         }
     }
-    for (path, label) in [("/", "Snapshot"), ("/kinds", "Kinds map"), ("/kind-index", "Kind index"), ("/authorization", "Authorization"), ("/operations", "Workflows"),
+    for (path, label) in [("/", "Snapshot"), ("/concerns", "Concerns"), ("/kinds", "Kinds map"), ("/kind-index", "Kind index"), ("/authorization", "Authorization"), ("/operations", "Workflows"),
                           ("/rules", "Rules"), ("/patterns", "Patterns"), ("/profile", "Profile"), ("/members", "Members")] {
+        if path == "/concerns" && !concerns::given() {
+            continue;
+        }
         let current = if page.is_some_and(|(p, _, _, _)| p == path) { " aria-current=page" } else { "" };
         nav.push_str(&format!(r#"<a href=".{path}"{current}>{label}</a>"#));
     }
