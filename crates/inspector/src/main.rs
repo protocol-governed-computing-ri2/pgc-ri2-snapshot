@@ -14,7 +14,8 @@
 //! writes a new token.
 //!
 //! `inspect --release <package>` verifies a release package and writes nothing (`release.rs`).
-//! `--trace <identity>...` then follows each artifact named back to the rules behind it,
+//! `--trace --owner <public key file> <identity>...` then follows each artifact named back to the rules behind
+//! it, and to the key that approved them and that this owner appointed,
 //! and `--view <identity>...` prints the reading view of each artifact named, in order.
 //! A stranger checks a release without access to the platform (AI-16), so these need no token.
 
@@ -34,7 +35,7 @@ const USAGE: &str = "usage: inspect <snapshot-dir> --evidence <dir> [--token <fi
        inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --view <leaf-name>
        inspect <snapshot-dir|store-dir> --evidence <dir> --token <file> [--explain <file>] [--concerns <file>] --serve [--port <n>] [--open]
        inspect --new-token <file>
-       inspect --release <package> [--trust <public key file> | --trace <identity>... | --view <identity>...]";
+       inspect --release <package> [--trust <public key file> | --trace --owner <public key file> <identity>... | --view <identity>...]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -66,11 +67,12 @@ fn run(a: &[&str]) -> i32 {
             Err(why) => refuse(&why),
         };
     }
-    if let ["--release", package, "--trace", identities @ ..] = a {
+    if let ["--release", package, "--trace", "--owner", owner, identities @ ..] = a {
         if identities.is_empty() {
             return refuse("--trace names at least one artifact");
         }
-        return match release::trace(Path::new(package), identities) {
+        let key = pgc_ri2_snapshot_format::signature::read_public(Path::new(owner));
+        return match key.and_then(|k| release::trace(Path::new(package), &k, identities)) {
             Ok(text) => {
                 println!("{text}");
                 0

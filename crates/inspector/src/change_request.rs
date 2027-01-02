@@ -271,13 +271,16 @@ fn said(text: &str, heading: &str) -> Vec<String> {
     lines[from..at].iter().map(|l| l[2..].to_string()).filter(|l| !l.starts_with("Moat: ")).collect()
 }
 
-/// The key whose holder approved change `n`, when the signature in the manifest holds over that change's rules.
-pub fn approved_by(manifest: &str, n: usize) -> Result<String, String> {
+/// The key whose holder approved change `n`. `owner` must have signed that key's appointment for the domain, and
+/// that key the change's rules.
+pub fn approved_by(manifest: &str, owner: &str, n: usize) -> Result<String, String> {
     let named = |mut lines: Box<dyn Iterator<Item = &str> + '_>, name: &str| lines.find_map(|l| l.trim().strip_prefix(name).map(String::from));
     let own = || manifest.lines().skip_while(move |l| l.trim() != format!("- cr: {n}")).skip(1).take_while(|l| !l.trim_start().starts_with("- cr: "));
     let top = || manifest.lines().take_while(|l| *l != "changes:");
     let missing = || format!("nobody approved CR_{n}");
     let (system, key) = (named(Box::new(top()), "system: ").ok_or_else(missing)?, named(Box::new(top()), "key: ").ok_or_else(missing)?);
+    let appointment = named(Box::new(top()), "appointment: ").ok_or(format!("the owner appointed nobody to approve the rules of {system}"))?;
+    signature::check_statement(owner, &appointment, &format!("appoint {system} {key}")).map_err(|why| format!("the owner did not appoint the key that approves the rules of {system}: {why}"))?;
     let (rules, signed) = (named(Box::new(own()), "rules: ").ok_or_else(missing)?, named(Box::new(own()), "signature: ").ok_or_else(missing)?);
     signature::check_statement(&key, &signed, &format!("approve {system} CR_{n} {rules}")).map_err(|why| format!("the approval of CR_{n}: {why}"))?;
     Ok(key)
@@ -322,12 +325,21 @@ mod tests {
         let _ = std::fs::remove_file(&at);
         let key = signature::person_key(&at).unwrap();
         let signed = signature::sign_statement(&at, "approve shop CR_1 1a2b").unwrap();
+        let appointed = signature::sign_statement(&at, &format!("appoint shop {key}")).unwrap();
         std::fs::remove_file(&at).unwrap();
-        let m = format!("system: shop\nkey: {key}\nchanges:\n  - cr: 0\n    request: a\n  - cr: 1\n    request: b\n    approval:\n      rules: 1a2b\n      signature: {signed}\n");
-        assert_eq!(approved_by(&m, 1).as_ref(), Ok(&key));
-        assert_eq!(approved_by(&m, 0).unwrap_err(), "nobody approved CR_0");
+        let owner = key.as_str();
+        let m = format!("system: shop\nkey: {key}\nappointment: {appointed}\nchanges:\n  - cr: 0\n    request: a\n  - cr: 1\n    request: b\n    approval:\n      rules: 1a2b\n      signature: {signed}\n");
+        assert_eq!(approved_by(&m, owner, 1).as_ref(), Ok(&key));
+        assert_eq!(approved_by(&m, owner, 0).unwrap_err(), "nobody approved CR_0");
         for (a, b) in [("1a2b", "1a2c"), ("system: shop", "system: bank"), ("- cr: 1", "- cr: 2")] {
-            assert!((1..3).all(|n| approved_by(&m.replace(a, b), n).is_err()), "{b}");
+            assert!((1..3).all(|n| approved_by(&m.replace(a, b), owner, n).is_err()), "{b}");
         }
+        // somebody names and appoints a key of their own, and signs the rules with it
+        let other = signature::person_key(&at).unwrap();
+        let sign = |said: &str| signature::sign_statement(&at, said).unwrap();
+        let forged = m.replace(&key, &other).replace(&appointed, &sign(&format!("appoint shop {other}"))).replace(&signed, &sign("approve shop CR_1 1a2b"));
+        std::fs::remove_file(&at).unwrap();
+        assert_eq!(approved_by(&forged, &other, 1).as_ref(), Ok(&other));
+        assert!(approved_by(&forged, owner, 1).unwrap_err().contains("the owner did not appoint the key"));
     }
 }

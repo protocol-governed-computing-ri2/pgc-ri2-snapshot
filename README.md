@@ -45,7 +45,7 @@ $I $S $A --show platform::PPAU_OWNER
 $I $S $A --serve
 $I --new-token <file>
 $I --release <release package> --trust ../data/keys/signed_federated.pub
-$I --release <release package> --trace web_mail_client::DBCS_SEND_MESSAGE
+$I --release <release package> --trace --owner ../pgc-ri2-platforms/OWNER.pub web_mail_client::DBCS_SEND_MESSAGE
 ```
 
 | Command | Does |
@@ -58,7 +58,7 @@ $I --release <release package> --trace web_mail_client::DBCS_SEND_MESSAGE
 | `--concerns <file> --serve` | Adds the **Concerns** page: the platform under the seven questions about a run, and the frame that serves them. Each question shows the artifacts, settings and rules that this seal holds for it. `pgc-ri2-transformation/catalogs/PLATFORM_CONCERNS.md` keeps the questions, outside every seal. Where that catalog and the seal disagree, the page names the difference |
 | `--new-token <file>` | Writes a new operator token that only its owner can read. Refuses a file that exists |
 | `--release <package>` | Verifies a release package: its identity, every member's digest, that it holds nothing unlisted, each snapshot and the chain, the operator's signatures on a signed platform, `changed`, and each runtime attestation. `--trust <public key file>` names the operator's key; with none, the output names the key that signed. It writes nothing |
-| `--release <package> --trace <identity>...` | Verifies the package once, then follows each named artifact of its head to the rules behind it, each with its sentences, the change request that holds it and who approved that change |
+| `--release <package> --trace --owner <public key file> <identity>...` | Verifies the package once, then follows each named artifact of its head to the rules behind it, each with its sentences, the change request that holds it and the key that approved that change. It refuses a key that this owner did not appoint |
 
 Each prints its answer and exits 0, or prints `refused:` and the reason and exits 1. The inspector
 opens a snapshot only after acceptance checks 1 to 5 pass, and refuses any question the snapshot
