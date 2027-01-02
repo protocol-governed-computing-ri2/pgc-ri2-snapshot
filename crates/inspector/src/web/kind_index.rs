@@ -66,6 +66,17 @@ impl Page<'_> {
     }
 }
 
+fn number(n: usize, of: &str) -> String {
+    format!("{n} {of}{}", if n == 1 { "" } else { "s" })
+}
+
+/// Where a lane's block stands: the platform, then a domain, then a federation, and in each policy, behavior, binding.
+fn rank(lane: &str) -> (usize, usize) {
+    let (road, track) = lane.split_once(' ').unwrap_or((lane, ""));
+    let at = |order: [&str; 3], word: &str| order.iter().position(|o| *o == word).unwrap_or(order.len());
+    (at(["platform", "domain", "federation"], road), at(["policy", "behavior", "binding"], track))
+}
+
 fn render(mut rows: Vec<Kind<'_>>, query: &str) -> String {
     let param = |key: &str| {
         query
@@ -161,9 +172,26 @@ fn render(mut rows: Vec<Kind<'_>>, query: &str) -> String {
         html.push_str("<p>No kinds match these filters.</p>");
         return html;
     }
-    html.push_str("<table class=kind-index><thead><tr><th>Code</th><th>Kind</th><th>Lane</th><th>Category</th><th>Definition</th><th>Instances by namespace</th></tr></thead><tbody>");
+    // a comparison by suffix runs across the lanes, so it stays one list and names each lane in a column
+    let across = sort == "Suffix";
+    write!(html, "<table class=kind-index><thead><tr><th>Code</th><th>Kind</th>{}<th>Category</th><th>Definition</th><th>Instances by namespace</th></tr></thead><tbody>", if across { "<th>Lane</th>" } else { "" }).unwrap();
+    if !across {
+        rows.sort_by_key(|r| rank(&r.lane));
+    }
+    let size: BTreeMap<String, (usize, usize)> = rows.iter().fold(BTreeMap::new(), |mut size, r| {
+        let of = size.entry(r.lane.clone()).or_default();
+        *of = (of.0 + 1, of.1 + r.count());
+        size
+    });
+    let mut block = String::new();
     for r in rows {
-        write!(html,r#"<tr><th scope="row"><a href="{}/kind/{}"><code>{}</code></a></th><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>"#,r.base,esc(r.name),esc(r.code),esc(r.name),esc(&r.lane),esc(r.category),r.definition.map(|id|link(id).replacen("./artifact/", &format!("{}/artifact/",r.base),1)).unwrap_or_else(||"—".into())).unwrap();
+        if !across && block != r.lane {
+            let (kinds, artifacts) = size[&r.lane];
+            write!(html, "</tbody><tbody><tr class=lane><th colspan=5 scope=rowgroup>{} <span>{} · {}</span></th></tr>", esc(&r.lane), number(kinds, "kind"), number(artifacts, "artifact")).unwrap();
+            block.clone_from(&r.lane);
+        }
+        let lane = if across { format!("<td>{}</td>", esc(&r.lane)) } else { String::new() };
+        write!(html,r#"<tr><th scope="row"><a href="{}/kind/{}"><code>{}</code></a></th><td>{}</td>{lane}<td>{}</td><td>{}</td><td>"#,r.base,esc(r.name),esc(r.code),esc(r.name),esc(r.category),r.definition.map(|id|link(id).replacen("./artifact/", &format!("{}/artifact/",r.base),1)).unwrap_or_else(||"—".into())).unwrap();
         if r.instances.is_empty() {
             html.push_str("<span class=muted>0</span>");
         }
@@ -253,11 +281,14 @@ mod tests {
             "./artifact/platform::PPKD_EXAMPLE",
             "./artifact/mail::DERB_SEND",
             "mail (1)",
-            "<td>domain binding</td>",
+            "scope=rowgroup>domain binding <span>1 kind · 1 artifact</span>",
         ] {
             assert!(h.contains(needle), "{needle}");
         }
-        assert!(!h.contains("shop::DERB_BUY"));
+        assert!(!h.contains("shop::DERB_BUY") && !h.contains("<th>Lane</th>"));
+        let all = example("");
+        let at = |lane: &str| all.find(&format!("scope=rowgroup>{lane} ")).unwrap();
+        assert!(at("platform binding") < at("domain behavior") && at("domain behavior") < at("domain binding"));
     }
     #[test]
     fn compares_suffixes_and_keeps_unused_kinds() {

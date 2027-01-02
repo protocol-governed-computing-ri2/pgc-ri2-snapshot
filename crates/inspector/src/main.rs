@@ -4,7 +4,8 @@
 //! prints the answer in canonical form, or the refusal. `--reads` lists the declared reads. `--show
 //! <name>` prints one leaf indented for people, and `--view <name>` prints its reading view.
 //! `--serve [--port <n>] [--open]` serves the answers as a web page on 127.0.0.1. Every form opens the
-//! snapshot only after acceptance checks 1 to 5 pass.
+//! snapshot only after acceptance checks 1 to 5 pass. With `--explain <file>`, the page shows the platform's
+//! explanation of each condition beside it. With `--concerns <file>`, it shows the platform by its concerns.
 //!
 //! **Every read is determined, and leaves a record in the evidence folder** (`access.rs`). The
 //! snapshot's identifications say how the inspector knows a reader. `--token` names the file of
@@ -13,7 +14,8 @@
 //! writes a new token.
 //!
 //! `inspect --release <package>` verifies a release package and writes nothing (`release.rs`).
-//! `--trace <identity>...` then follows each artifact named back to the rules behind it,
+//! `--trace --owner <public key file> <identity>...` then follows each artifact named back to the rules behind
+//! it, and to the key that approved them and that this owner appointed,
 //! and `--view <identity>...` prints the reading view of each artifact named, in order.
 //! A stranger checks a release without access to the platform (AI-16), so these need no token.
 
@@ -31,9 +33,9 @@ const USAGE: &str = "usage: inspect <snapshot-dir> --evidence <dir> [--token <fi
        inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --reads
        inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --show <leaf-name>
        inspect <snapshot-dir> --evidence <dir> [--token <file> | --as <actor>] --view <leaf-name>
-       inspect <snapshot-dir|store-dir> --evidence <dir> --token <file> --serve [--port <n>] [--open]
+       inspect <snapshot-dir|store-dir> --evidence <dir> --token <file> [--explain <file>] [--concerns <file>] --serve [--port <n>] [--open]
        inspect --new-token <file>
-       inspect --release <package> [--trust <public key file> | --trace <identity>... | --view <identity>...]";
+       inspect --release <package> [--trust <public key file> | --trace --owner <public key file> <identity>... | --view <identity>...]";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -51,6 +53,8 @@ struct Shown<'a> {
     evidence: Option<&'a str>,
     token: Option<&'a str>,
     claimed_name: Option<&'a str>,
+    explain: Option<&'a str>,
+    concerns: Option<&'a str>,
 }
 
 fn run(a: &[&str]) -> i32 {
@@ -63,11 +67,12 @@ fn run(a: &[&str]) -> i32 {
             Err(why) => refuse(&why),
         };
     }
-    if let ["--release", package, "--trace", identities @ ..] = a {
+    if let ["--release", package, "--trace", "--owner", owner, identities @ ..] = a {
         if identities.is_empty() {
             return refuse("--trace names at least one artifact");
         }
-        return match release::trace(Path::new(package), identities) {
+        let key = pgc_ri2_snapshot_format::signature::read_public(Path::new(owner));
+        return match key.and_then(|k| release::trace(Path::new(package), &k, identities)) {
             Ok(text) => {
                 println!("{text}");
                 0
@@ -116,6 +121,8 @@ fn run(a: &[&str]) -> i32 {
             ["--evidence", e, more @ ..] => (shown.evidence, rest) = (Some(*e), more),
             ["--token", t, more @ ..] => (shown.token, rest) = (Some(*t), more),
             ["--as", c, more @ ..] => (shown.claimed_name, rest) = (Some(*c), more),
+            ["--explain", f, more @ ..] => (shown.explain, rest) = (Some(*f), more),
+            ["--concerns", f, more @ ..] => (shown.concerns, rest) = (Some(*f), more),
             _ => break,
         }
     }
@@ -133,6 +140,11 @@ fn run(a: &[&str]) -> i32 {
             _ => return refuse(USAGE),
         };
         let open = args.len() != options.len();
+        for given in [shown.explain.map(|f| web::explain(Path::new(f))), shown.concerns.map(|f| web::concerns(Path::new(f)))] {
+            if let Some(Err(why)) = given {
+                return refuse(&why);
+            }
+        }
         if dir.join(pgc_ri2_snapshot_format::names::INDEX).is_file() {
             let Some(file) = shown.token else { return refuse("the snapshot explorer needs --token <file>"); };
             return web::serve_store(dir, Path::new(file), port, evidence, open);

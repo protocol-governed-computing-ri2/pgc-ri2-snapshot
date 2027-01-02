@@ -39,13 +39,13 @@ I=target/release/inspect
 S=../snapshots/signed_federated.0/genesis/releases/0/binding
 A="--evidence ../evidence --token ../data/platform/operator.token"
 $I $S $A --reads
-$I $S $A platform::PBRO_ARTIFACTS_BY_KIND kind=authority
+$I $S $A platform::PBRO_ARTIFACTS_BY_KIND kind=platform_authority
 $I $S $A platform::PBRO_DETERMINATIONS_ABOUT identity=platform::PPNP_SIGNED_FEDERATED
 $I $S $A --show platform::PPAU_OWNER
 $I $S $A --serve
 $I --new-token <file>
 $I --release <release package> --trust ../data/keys/signed_federated.pub
-$I --release <release package> --trace web_mail_client::DBCS_SEND_MESSAGE
+$I --release <release package> --trace --owner ../pgc-ri2-platforms/OWNER.pub web_mail_client::DBCS_SEND_MESSAGE
 ```
 
 | Command | Does |
@@ -53,10 +53,12 @@ $I --release <release package> --trace web_mail_client::DBCS_SEND_MESSAGE
 | `--reads` | Lists the reads the snapshot declares |
 | `<read> <input>=<value>` | Answers one declared read, in canonical form |
 | `--show <identity>` | Prints one leaf, indented for people |
-| `--serve` | Serves the same answers as a web page on `127.0.0.1:7878`. Add `--port <n>` to choose another. Its **Workflows** page shows one atomic workflow per row, grouped under the subdomain that owns it, with the record types it reads and which of them cross a subdomain, from `platform::PBRO_OPERATIONS` (D44, D66). Its **Authorization** page starts from people. One view shows who may run what: each actor, how the platform knows them, what a grant lets them start, and whether that creates, reads, updates or deletes a record. The other shows who may change the rules: who proposes, who decides and what each decision covers. Each view lists the gaps it finds in the data model |
+| `--serve` | Serves the same answers as a web page on `127.0.0.1:7878`. Add `--port <n>` to choose another. Its **Workflows** page shows one atomic workflow per row, grouped under the subdomain that owns it, with the record types it reads and which of them cross a subdomain, from `platform::PBRO_OPERATIONS` (D44, D66). Its **Authorization** page shows who may run what: each actor, how the platform knows them, what a grant lets them start, and whether that creates, reads, updates or deletes a record. Its **Authority** page shows who may change the rules: who proposes, which role accepts, where each authority's power comes from and what it covers. Both pages list the gaps they find in the data model |
+| `--explain <file> --serve` | Serves the page with an explanation beside each condition: one plain sentence and one example that it refuses. The platform keeps them in `pgc-ri2-platforms/CONDITIONS.md`, outside every seal. The page shows one only beside the exact condition it was written for, by digest |
+| `--concerns <file> --serve` | Adds the **Concerns** page: the platform under the seven questions about a run, and the frame that serves them. Each question shows the artifacts, settings and rules that this seal holds for it. `pgc-ri2-transformation/catalogs/PLATFORM_CONCERNS.md` keeps the questions, outside every seal. Where that catalog and the seal disagree, the page names the difference |
 | `--new-token <file>` | Writes a new operator token that only its owner can read. Refuses a file that exists |
 | `--release <package>` | Verifies a release package: its identity, every member's digest, that it holds nothing unlisted, each snapshot and the chain, the operator's signatures on a signed platform, `changed`, and each runtime attestation. `--trust <public key file>` names the operator's key; with none, the output names the key that signed. It writes nothing |
-| `--release <package> --trace <identity>...` | Verifies the package once, then follows each named artifact of its head to the rules behind it, each with its sentences, the change request that holds it and who approved that change |
+| `--release <package> --trace --owner <public key file> <identity>...` | Verifies the package once, then follows each named artifact of its head to the rules behind it, each with its sentences, the change request that holds it and the key that approved that change. It refuses a key that this owner did not appoint |
 
 Each prints its answer and exits 0, or prints `refused:` and the reason and exits 1. The inspector
 opens a snapshot only after acceptance checks 1 to 5 pass, and refuses any question the snapshot
@@ -86,7 +88,7 @@ allow cookies on `127.0.0.1`. The operator is identified by the token alone.
 Open the store from this repository to browse multiple releases in one server.
 
 ```sh
-target/release/inspect ../snapshots --evidence ../evidence --token ../data/platform/operator.token --serve --open
+target/release/inspect ../snapshots --evidence ../evidence --token ../data/platform/operator.token --explain ../pgc-ri2-platforms/CONDITIONS.md --concerns ../pgc-ri2-transformation/catalogs/PLATFORM_CONCERNS.md --serve --open
 ```
 
 The explorer loads `names.json` at startup. It checks each seal independently,
@@ -130,7 +132,7 @@ Search by words, rule digest or a complete address such as
 `web_wallet::DBWF_OPEN_ETH_WALLET#RGUA/active_user`. A workflow or domain
 constitution links to each of its rules. Only the owning artifact contributes
 the address. Other artifacts can cite the same provenance. Matching constitution
-rows supply statements where available. Sealed references alone do not contain
+rows and the workflow's own guards supply statements where available. Sealed references alone do not contain
 the original rule prose. History can show the same address on several artifact
 versions. Compare patterns groups repeated references and identical digests
 separately.

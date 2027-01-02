@@ -1,13 +1,15 @@
 //! Federate permitted reads without manufacturing a new snapshot.
-use super::super::{authorization, kind_index};
+use super::super::{authority, authorization, concerns, kind_index};
 use super::{BTreeMap, BTreeSet, Path, Seal, Store, Value, document, esc, names, rules};
 use std::fmt::Write;
 
-const TABS: [(&str, &str); 7] = [
+const TABS: [(&str, &str); 9] = [
     ("", "All Systems"),
+    ("concerns", "Concerns"),
     ("kinds", "Kinds map"),
     ("kind-index", "Kind index"),
     ("authorization", "Authorization"),
+    ("authority", "Authority"),
     ("operations", "Workflows"),
     ("rules", "Rules"),
     ("patterns", "Patterns"),
@@ -78,13 +80,13 @@ impl Store {
             _ => return Err("Unknown release selection".into()),
         };
         let seals = self.selected(history);
-        let filters = if matches!(tab, "kind-index" | "authorization" | "rules" | "patterns") && !query.is_empty() {
+        let filters = if matches!(tab, "kind-index" | "rules" | "patterns") && !query.is_empty() {
             format!("?{}", esc(query))
         } else {
             String::new()
         };
         let mut nav = String::new();
-        for (t, label) in TABS {
+        for (t, label) in TABS.into_iter().filter(|(t, _)| *t != "concerns" || concerns::given()) {
             let active = if t == tab { " aria-current=page" } else { "" };
             write!(nav, r#"<a href="./{t}"{active}>{label}</a>"#).unwrap();
         }
@@ -101,7 +103,7 @@ impl Store {
             }
         }
         write!(body,r#"</div><a href="/seals#compare">Compare seals</a></div><p class=muted>{} selected seals including manifests. Each system is selected independently.{}</p>"#,seals.len(),
-            if matches!(tab, "authorization" | "operations") { "" } else { " The index, map and rules count shared versions once per digest. Open a manifest’s family rules for its pinned releases." }).unwrap();
+            if matches!(tab, "authorization" | "authority" | "concerns" | "operations") { "" } else { " The index, map and rules count shared versions once per digest. Open a manifest’s family rules for its pinned releases." }).unwrap();
         if self.indexed > self.seals.len() {
             body.push_str("<p>Some indexed seals are unavailable to this operator.</p>");
         }
@@ -126,8 +128,7 @@ impl Store {
         let mut seen = BTreeSet::new();
         let mut inventories = BTreeMap::new();
         let mut identities = BTreeSet::new();
-        let governance = authorization::governance(query);
-        let mut deciders = authorization::Deciders::default();
+        let mut deciders = authority::Deciders::default();
         let mut gaps = authorization::Gaps::default();
         let mut people = String::new();
         if tab.is_empty() {
@@ -181,6 +182,12 @@ impl Store {
                         ids,
                     });
                 }
+                "concerns" => {
+                    if seal.scope() == "Platform" {
+                        let (_, html) = page.concerns(&format!("/s/{}", snap.identity))?;
+                        write!(body, "<p class=seal>{}</p>{html}", seal.link(&snap.name)).unwrap();
+                    }
+                }
                 "operations" => {
                     if seal.scope() == "Domain" {
                         let (_, html) = page.operations(&format!("/s/{}", snap.identity))?;
@@ -189,12 +196,11 @@ impl Store {
                 }
                 "authorization" => {
                     let base = format!("/s/{}", snap.identity);
-                    if governance {
-                        page.deciders(&base, &mut deciders)?;
-                    } else if seal.scope() == "Domain" {
+                    if seal.scope() == "Domain" {
                         write!(people, "<p class=seal>{}</p>{}", seal.link(&snap.name), page.people(&base, &mut gaps)?).unwrap();
                     }
                 }
+                "authority" => page.deciders(&format!("/s/{}", snap.identity), &mut deciders)?,
                 "rules" | "patterns" => {
                     let inventory = snap.artifact_versions(&page.snapshot_self()?)?;
                     page.collect_rules(&mut collected, Some((inventory, &mut seen)))?;
@@ -217,8 +223,13 @@ impl Store {
                 body.push_str(&kind_index::combined(&sources, query, tab == "kinds")?)
             }
             "authorization" => {
-                let content = if governance { deciders.render(&mut gaps) } else { people };
-                body.push_str(&authorization::heading("./authorization", governance, &gaps));
+                body.push_str(&authorization::heading("./authorization", &gaps));
+                body.push_str(&people);
+                body.push_str(&gaps.render());
+            }
+            "authority" => {
+                let content = deciders.render(&mut gaps);
+                body.push_str(&authority::heading("./authority", &gaps));
                 body.push_str(&content);
                 body.push_str(&gaps.render());
             }
@@ -277,7 +288,7 @@ fn store_views() {
         }
         let guards = page("/all/latest/rules?code=RGUA&scope=web_wallet");
         assert!(guards.contains("/all/history/rules?code=RGUA&amp;scope=web_wallet"));
-        assert!(guards.contains("open_eth_wallet_rgua_kind"));
+        assert!(guards.contains("web_wallet::DBWF_OPEN_ETH_WALLET#RGUA/kind"));
         assert!(!guards.contains("#RGNT/"));
         let exact = page("/all/latest/rules?q=web_wallet%3A%3ADBWF_OPEN_ETH_WALLET%23RGUA%2Factive_user");
         assert_eq!(exact.matches("<details class=card").count(), 1);
@@ -290,15 +301,16 @@ fn store_views() {
         assert!(workflows.contains("Start paths (4)") && workflows.contains("DBWF_FAIL_NOTICE"));
         assert!(workflows.contains("<th>Changes</th>"));
     }
-    // Authorization starts from people, keeps its view when the release changes, and shows its gaps
+    // Authorization says who may run what, Authority who may change the rules, and each shows its gaps
     let people = page("/all/latest/authorization");
-    assert!(people.contains("Who may run what") && people.contains("id=gaps"));
-    let deciders = page("/all/latest/authorization?view=governance");
-    assert!(deciders.contains("/all/history/authorization?view=governance") && deciders.contains("Who decides"));
+    assert!(people.contains(">Authority</a>") && people.contains("id=gaps"));
+    let deciders = page("/all/latest/authority");
+    assert!(deciders.contains("/all/history/authority") && deciders.contains("Who proposes, and who accepts") && deciders.contains("id=gaps"));
+    page("/all/history/authority");
     page("/all/history/authorization");
     for id in store.seals.keys() {
         page(&format!("/s/{id}/authorization"));
-        page(&format!("/s/{id}/authorization?view=governance"));
+        page(&format!("/s/{id}/authority"));
     }
     let kinds = page("/all/latest/kind-index?q=DBWF");
     assert!(kinds.contains("/all/history/kind-index?q=DBWF"));

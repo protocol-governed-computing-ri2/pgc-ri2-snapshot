@@ -1,43 +1,37 @@
-//! Who may do what, from the people outward, in two views.
+//! Who may run what, from the people outward: each actor, the workflows a grant lets them start, and what
+//! those workflows do to records. `authority.rs` says who may change the rules.
 //!
-//! - **Execution:** each actor, the workflows a grant lets them start, and what those workflows do to
-//!   records.
-//! - **Governance:** who proposes a change, who decides it, and the artifacts each decision covers.
-//!
-//! Every fact comes from a declared read. The inspector joins the facts itself, and each view says so.
-//! Each view also lists what the declarations leave open, so a gap shows as a gap.
-use super::{Page, Value, authored, esc};
+//! Every fact comes from a declared read. The inspector joins the facts itself, and the page says so.
+//! It also lists what the declarations leave open, so a gap shows as a gap.
+use super::{Page, Value, esc};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
-
-const EXECUTION: &str = "";
-const GOVERNANCE: &str = "governance";
 
 /// The four things a state operation can do to a record, by its declared verb.
 const VERBS: [(&str, &str); 4] = [("create", "C"), ("read", "R"), ("update", "U"), ("delete", "D")];
 
-fn field<'a>(v: &'a Value, key: &str) -> &'a str {
+pub(super) fn field<'a>(v: &'a Value, key: &str) -> &'a str {
     v.str_at(&[key]).unwrap_or("")
 }
 
-fn list<'a>(v: &'a Value, path: &[&str]) -> &'a [Value] {
+pub(super) fn list<'a>(v: &'a Value, path: &[&str]) -> &'a [Value] {
     v.at(path).map(Value::list).unwrap_or_default()
 }
 
-fn strs<'a>(v: &'a Value, path: &[&str]) -> Vec<&'a str> {
+pub(super) fn strs<'a>(v: &'a Value, path: &[&str]) -> Vec<&'a str> {
     v.at(path).map(|l| l.strs()).unwrap_or_default()
 }
 
-fn owner(id: &str) -> &str {
+pub(super) fn owner(id: &str) -> &str {
     id.split_once("::").map_or("", |(ns, _)| ns)
 }
 
 /// `accept_kyc` reads as `accept kyc`, escaped.
-fn words(s: &str) -> String {
+pub(super) fn words(s: &str) -> String {
     esc(&s.replace('_', " "))
 }
 
-fn title(s: &str) -> String {
+pub(super) fn title(s: &str) -> String {
     let mut c = s.chars();
     c.next().map_or(String::new(), |first| words(&(first.to_uppercase().collect::<String>() + c.as_str())))
 }
@@ -51,39 +45,13 @@ fn noun(id: &str) -> String {
     words(&name.split_once('_').map_or(name, |(_, n)| n).to_lowercase())
 }
 
-fn to(base: &str, id: &str, label: &str) -> String {
+pub(super) fn to(base: &str, id: &str, label: &str) -> String {
     format!(r#"<a href="{base}/artifact/{}" title="{}">{label}</a>"#, esc(id), esc(id))
 }
 
-/// Whether the query asks for the governance view.
-pub(super) fn governance(query: &str) -> bool {
-    query.split('&').any(|q| q == "view=governance")
-}
-
-/// The switch between the two views, then what this view answers.
-pub(super) fn heading(path: &str, governance: bool, gaps: &Gaps) -> String {
-    let mut out = String::from("<div class=views>");
-    for (view, label) in [(EXECUTION, "Who may run what"), (GOVERNANCE, "Who may change the rules")] {
-        if governance == (view == GOVERNANCE) {
-            write!(out, "<strong aria-current=page>{label}</strong>").unwrap();
-        } else {
-            let query = if view == GOVERNANCE { "?view=governance" } else { "" };
-            write!(out, r#"<a href="{path}{query}">{label}</a>"#).unwrap();
-        }
-    }
-    out.push_str("</div>");
-    let query = if governance { "?view=governance" } else { "" };
-    if !gaps.0.is_empty() {
-        write!(out, r#" <a class=toGaps href="{path}{query}#gaps">{} in the data model ↓</a>"#, count(gaps.0.len(), "gap")).unwrap();
-    }
-    out.push_str("<p class=muted>");
-    out.push_str(if governance {
-        "Start from a person who decides. Each card says what they may decide, who proposes it to them, where their power comes from and which artifacts it covers."
-    } else {
-        "Start from a person. Each card says how the platform knows them, what they may do, what that does to records and what still limits them."
-    });
-    out.push_str(" The inspector joins these facts from declared reads.</p>");
-    out
+/// What this page answers, with a link to its gaps.
+pub(super) fn heading(path: &str, gaps: &Gaps) -> String {
+    gaps.link(path) + "<p class=muted>Start from a person. Each card says how the platform knows them, what they may do, what that does to records and what still limits them. The inspector joins these facts from declared reads. Who may change the rules stands on the <a href=./authority>Authority</a> page.</p>"
 }
 
 /// What the declarations leave open. An entry carries the text and where it was found.
@@ -94,7 +62,15 @@ pub(super) struct Gaps(BTreeMap<String, BTreeSet<String>>);
 pub(super) const NOTHING: &str = "<p>This seal identifies no actor, so nobody may start anything from it. Open a domain’s binding seal.</p>";
 
 impl Gaps {
-    fn add(&mut self, gap: &str, found: String) {
+    /// The link from the top of a page to its gaps, when it has any.
+    pub(super) fn link(&self, path: &str) -> String {
+        if self.0.is_empty() {
+            return String::new();
+        }
+        format!(r#"<a class=toGaps href="{path}#gaps">{} in the data model ↓</a>"#, count(self.0.len(), "gap"))
+    }
+
+    pub(super) fn add(&mut self, gap: &str, found: String) {
         let places = self.0.entry(gap.to_owned()).or_default();
         if !found.is_empty() {
             places.insert(found);
@@ -247,17 +223,17 @@ impl Page<'_> {
                         effects.push(Effect { verb, record, says });
                     }
                 }
-                guards.extend(list(&wf, &["GD"]).iter().map(|g| list(g, &["any_of"]).to_vec()));
+                guards.extend(list(&wf, &["GD"]).iter().filter(|g| g.get("any_of").is_some()).map(|g| list(g, &["any_of"]).to_vec()));
+                let tests: usize = list(&wf, &["GD"]).iter().map(|g| list(g, &["tests"]).len()).sum();
+                if tests > 0 {
+                    limits.push(format!("Must pass {}", to(base, &workflow, &format!("{} of what they give", count(tests, "test")))));
+                }
                 if let Some((source, decl)) = constitutions.get(owner(&workflow)) {
                     for s in list(decl, &["separations"]) {
                         if strs(s, &["operations"]).contains(&operation.as_str()) {
                             let own = if field(s, "own_record") == "refused" { "Never on their own record" } else { "Their own record is allowed" };
                             limits.push(format!("{own} {}", to(base, source, &esc(field(s, "requirement")))));
                         }
-                    }
-                    let rules = list(decl, &["conditions"]).iter().filter(|c| field(c, "operation") == operation).count();
-                    if rules > 0 {
-                        limits.push(format!("Must pass {}", to(base, source, &format!("{} of the domain", count(rules, "rule")))));
                     }
                 }
                 for a in &who {
@@ -284,7 +260,7 @@ impl Page<'_> {
             }
             if field(&a.decl, "kind") == "role" {
                 gaps.add("Nothing in a snapshot says <b>who holds a role</b>. The runtime store keeps the holdings, and no declared read returns them.", to(base, id, &words(&format!("{} in {}", field(&a.decl, "actor"), owner(id)))));
-                gaps.add("Nothing declares <b>who may assign or revoke a role</b>. The runtime gives that to the domain’s owner by its own code.", String::new());
+                gaps.add("No declaration says that a domain’s stakeholder <b>assigns and revokes its roles</b>. The runtime holds to that by its own code.", String::new());
             }
         }
         gaps.add("<b>No declared read answers “what may this person do?”</b> The inspector joins actors, grants and workflows itself, so this page is its answer and not the snapshot’s.", String::new());
@@ -307,31 +283,9 @@ impl Page<'_> {
         }
         Ok(out)
     }
-
-    /// Collect what the governance view needs from this seal.
-    pub(super) fn deciders(&mut self, base: &str, view: &mut Deciders) -> Result<(), String> {
-        let claimed = self.snap.claimed.clone();
-        let profile = self.artifact_read(&claimed)?.get("declaration").cloned().ok_or("Missing profile")?;
-        view.profile.entry(claimed).or_insert((base.to_owned(), profile));
-        for entry in self.vocabulary()?.get("vocabulary").ok_or("Missing vocabulary")?.list().iter().filter(|e| authored(e)) {
-            let kind = field(entry, "kind").to_owned();
-            let ids = self.identities(&kind)?;
-            if kind == "platform_authority" || kind == "domain_authority" {
-                for id in &ids {
-                    if !view.authorities.contains_key(id) {
-                        let decl = self.artifact_read(id)?.get("declaration").cloned().ok_or("Missing authority")?;
-                        view.authorities.insert(id.clone(), (base.to_owned(), decl));
-                    }
-                }
-            }
-            view.roads.insert(kind.clone(), field(entry, "road").to_owned());
-            view.artifacts.entry(kind).or_default().extend(ids);
-        }
-        Ok(())
-    }
 }
 
-fn count(n: usize, one: &str) -> String {
+pub(super) fn count(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
@@ -484,116 +438,6 @@ fn guard(alternatives: &[Value], actor: Option<&Value>) -> String {
     format!("Only when {}", each.join(", or "))
 }
 
-/// What the governance view collects, across one seal or many.
-#[derive(Default)]
-pub(super) struct Deciders {
-    authorities: BTreeMap<String, (String, Value)>,
-    profile: BTreeMap<String, (String, Value)>,
-    artifacts: BTreeMap<String, BTreeSet<String>>,
-    roads: BTreeMap<String, String>,
-}
-
-impl Deciders {
-    /// The authority whose jurisdiction covers an artifact: its own domain's first, then the platform's.
-    fn over(&self, kind: &str, id: &str) -> Option<&str> {
-        let covers = |a: &Value| strs(a, &["jurisdiction", "subjects"]).contains(&kind);
-        let near = |a: &&String| owner(a) == owner(id) && owner(a) != "platform";
-        let mut found = self.authorities.iter().filter(|(a, (_, d))| near(a) && covers(d));
-        found.next().or_else(|| self.authorities.iter().find(|(a, (_, d))| owner(a) == "platform" && covers(d))).map(|(a, _)| a.as_str())
-    }
-
-    pub(super) fn render(&self, gaps: &mut Gaps) -> String {
-        let mut covered: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
-        for (kind, ids) in &self.artifacts {
-            for id in ids {
-                match self.over(kind, id) {
-                    Some(a) => *covered.entry(a).or_default().entry(kind).or_default() += 1,
-                    None => gaps.add("No authority’s jurisdiction covers an artifact, so nobody is answerable for a change to it.", esc(id)),
-                }
-            }
-            if !self.authorities.values().any(|(_, d)| strs(d, &["jurisdiction", "subjects"]).contains(&kind.as_str())) {
-                gaps.add("No authority’s jurisdiction names a kind that people write.", words(kind));
-            }
-        }
-        let mut out = String::from("<h2>Who proposes a change</h2><p class=muted>A proposal changes nothing until the authority that covers it accepts it.</p><div class=matrix-scroll><table><tr><th>Who</th><th>May propose</th><th>Artifacts today</th></tr>");
-        let mut proposers: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
-        for (_, p) in self.profile.values() {
-            for road in ["platform", "domain", "federation"] {
-                for who in strs(p, &["proposers", road]) {
-                    proposers.entry(who).or_default().insert(road);
-                }
-            }
-        }
-        for (who, roads) in &proposers {
-            let n: usize = self.artifacts.iter().filter(|(k, _)| roads.contains(self.roads[*k].as_str())).map(|(_, ids)| ids.len()).sum();
-            write!(out, "<tr><td><b>{}</b></td><td>Changes to a {}</td><td>{n}</td></tr>", title(who), roads.iter().copied().collect::<Vec<_>>().join(" or a ")).unwrap();
-        }
-        out.push_str("</table></div>");
-        if proposers.is_empty() {
-            gaps.add("The profile names nobody who may propose a change.", String::new());
-        }
-        out.push_str("<h2>Who decides</h2>");
-        let mut order: Vec<_> = self.authorities.iter().collect();
-        order.sort_by_key(|(id, (_, d))| (owner(id) != "platform", field(d, "constituted_by") != "genesis", id.as_str()));
-        for (id, (base, d)) in order {
-            let domain = owner(id) != "platform";
-            let mine = covered.get(id.as_str());
-            let n: usize = mine.map_or(0, |m| m.values().sum());
-            let (who, is) = if domain {
-                (format!("Owner of {}", esc(owner(id))), "One person, named in the domain’s authority")
-            } else {
-                (format!("{} authority", title(field(d, "who"))), "An office of the platform")
-            };
-            write!(out, "<details class=card open><summary><b>{who}</b><span>{is}</span><small>decides on {}</small></summary><div class=inside><dl class=fields>", count(n, "artifact")).unwrap();
-            let decides: Vec<_> = strs(d, &["jurisdiction", "decisions"]).into_iter().map(title).collect();
-            write!(out, "<dt>May</dt><dd>{}</dd><dt>Held by</dt><dd>", decides.join("<br>")).unwrap();
-            if d.str_at(&["owner"]).is_some() {
-                write!(out, "The owner named in {}", to(base, id, &esc(id))).unwrap();
-            } else {
-                write!(out, "<span class=refused>Gap: {} names nobody</span>", to(base, id, &esc(id))).unwrap();
-                gaps.add("An authority does not say <b>which person or role accepts for it</b>. Every domain names its owner, and no platform authority does.", to(base, id, &esc(id)));
-            }
-            let from = field(d, "constituted_by");
-            write!(out, "</dd><dt>Power comes from</dt><dd>{}</dd>", if from.contains("::") { to(base, from, &esc(from)) } else { format!("The platform’s {}", words(from)) }).unwrap();
-            let road = |k: &str| self.roads.get(k).map(String::as_str).unwrap_or("");
-            let subjects = strs(d, &["jurisdiction", "subjects"]);
-            let by: BTreeSet<_> = proposers.iter().filter(|(_, roads)| subjects.iter().any(|k| roads.contains(road(k)))).map(|(w, _)| title(w)).collect();
-            write!(out, "<dt>Hears from</dt><dd>{}</dd><dt>Covers</dt><dd>", by.into_iter().collect::<Vec<_>>().join(", ")).unwrap();
-            let (mut closer, mut none) = (vec![], vec![]);
-            for kind in &subjects {
-                match mine.and_then(|m| m.get(kind)) {
-                    Some(n) => write!(out, r#"<a class=chip href="{base}/kind/{}">{} · {n}</a>"#, esc(kind), words(kind)).unwrap(),
-                    None if !domain && self.artifacts.get(*kind).is_some_and(|ids| !ids.is_empty()) => closer.push(words(kind)),
-                    None => none.push(words(kind)),
-                }
-            }
-            if n == 0 {
-                out.push_str("<span class=muted>no artifact in this view</span>");
-            }
-            out.push_str("</dd>");
-            for (label, kinds) in [("Decided closer", closer), ("Nothing yet", none)] {
-                if !kinds.is_empty() {
-                    write!(out, "<dt>{label}</dt><dd class=muted>{}</dd>", kinds.join(", ")).unwrap();
-                }
-            }
-            out.push_str("</dl></div></details>");
-        }
-        out.push_str("<h2>Who may look</h2><p class=muted>Reading the governance changes nothing. It still needs permission.</p><div class=matrix-scroll><table><tr><th>Reader</th><th>Open to</th><th>How they reach it</th><th>Reads name the reader</th></tr>");
-        for (id, (base, p)) in &self.profile {
-            let s = |k| words(p.str_at(&["read_surface", k]).unwrap_or(""));
-            let named = p.at(&["read_surface", "reads_attributed"]) == Some(&Value::Bool(true));
-            write!(out, "<tr><td><b>{}</b></td><td>{}</td><td>{}</td><td>{} {}</td></tr>",
-                strs(p, &["read_surface", "readers"]).into_iter().map(title).collect::<Vec<_>>().join(", "),
-                s("openness"), s("reach"), if named { "yes" } else { "no" }, to(base, id, "profile")).unwrap();
-        }
-        out.push_str("</table></div>");
-        gaps.add("<b>Who proposed and who accepted an artifact</b> is sealed in its envelope, and no declared read returns it. This view works out the decider from each authority’s jurisdiction instead.", String::new());
-        gaps.add("<b>No declared read answers “who may change this?”</b> The inspector joins authorities, kinds and the profile itself.", String::new());
-        gaps.add("Nothing declares <b>how a domain’s owner is replaced</b>, or who signs for it.", String::new());
-        out
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -608,21 +452,5 @@ mod tests {
         let person = map(vec![("declared_as", s("person"))]);
         assert_eq!(guard(&guard_of, Some(&admin)), "Any record");
         assert_eq!(guard(&guard_of, Some(&person)), "Only when the record’s current email is their own");
-    }
-
-    #[test]
-    fn the_nearest_authority_decides_and_an_uncovered_artifact_is_a_gap() {
-        let authority = |kinds: &[&str]| ("/s/x".to_owned(), map(vec![("jurisdiction", map(vec![("subjects", Value::List(kinds.iter().map(|k| s(k)).collect()))]))]));
-        let mut view = Deciders::default();
-        view.authorities.insert("platform::PPAU_DOMAINS".into(), authority(&["actor", "domain_authority"]));
-        view.authorities.insert("shop::DPAU_SHOP".into(), authority(&["actor"]));
-        assert_eq!(view.over("actor", "shop::DBAC_CLERK"), Some("shop::DPAU_SHOP"));
-        assert_eq!(view.over("domain_authority", "shop::DPAU_SHOP"), Some("platform::PPAU_DOMAINS"));
-        assert_eq!(view.over("transform", "shop::DBCT_PRICE"), None);
-        view.artifacts.insert("transform".into(), BTreeSet::from(["shop::DBCT_PRICE".to_owned()]));
-        view.roads.insert("transform".into(), "domain".into());
-        let mut gaps = Gaps::default();
-        view.render(&mut gaps);
-        assert!(gaps.render().contains("shop::DBCT_PRICE"));
     }
 }

@@ -371,8 +371,10 @@ themselves, with no regular expression library, so they cannot drift apart.
 **A domain's rules reach the machine in the same language.** People write each rule in named fields. The generator
 (`tools/rules/generate.py`) turns it into a condition, and construction holds each condition to these points:
 
-- **Typed inputs.** A rule reads only inputs its operation declares, and calls `matches` only on an
-  input whose type is text.
+- **What a rule reads.** A guard in a workflow's `GD` reads the entries that workflow takes. A test that a constitution
+  shares reads `value`, the one entry that a workflow runs it on. A condition on an event reads that event.
+- **Typed inputs.** A rule calls `matches` only on an entry whose type is text.
+- **An empty entry.** A shared test passes over an entry that its workflow lets the caller leave empty.
 - **One evaluator.** The runtime evaluates a domain rule against each request. Construction and the runtime share one evaluator,
   `pgc-ri2-conditions` in `pgc-ri2-snapshot/crates/conditions` (D25). It is a door of the platform, with
   a realization binding of its own, and it realizes every check step (D169).
@@ -414,7 +416,9 @@ people read** (D63).
   runs. The others prove how the head was reached.
 - **`requirements/`** holds the domain's change requests up to the release's own, each in its folder under
   `change_requests/`: the parent, a child for each workflow, and the bindings. Beside them sits the manifest,
-  `MANIFEST_<DOMAIN>.yaml`, cut at the release's change request, with the owner's approval of each one.
+  `MANIFEST_<DOMAIN>.yaml`, cut at the release's change request, with the signed approval of each one. The signature covers
+  `approve <domain> CR_<n> <digest of the rules>`. The manifest names the public key that checks it, and holds the owner's
+  signature over `appoint <domain> <public key>`. The owner's own public key stays outside the package.
 - **`verification/`** holds the cases that the rules give: `RUN_CASES_<DOMAIN>.json`, which anyone can rerun, and
   `STORE_CASES_<DOMAIN>.json`, which says what each store then holds.
 - **`evidence/`** holds the record of each seal, each component check and the run of the cases.
@@ -507,17 +511,19 @@ in order:
 The verifier refuses at the first failure and names the check and the member. It only reads.
 
 **The inspector traces an artifact back to its rules (P4).** `inspect --release <package> --trace
-<identity>...` verifies the package first. Then it reads the artifact's `provenance` in the head:
+--owner <public key file> <identity>...` verifies the package first. The file holds the owner's public key, which the reader gets from
+somewhere they trust. Then it reads the artifact's `provenance` in the head:
 - for a domain artifact, each rule by its address, such as `RGNT/person`, and the digest of what the rule holds;
 - for a platform artifact, the seed and its items.
 
 For each rule it shows:
 - its address and its heading;
-- the change request that holds it, and who approved that change;
+- the change request that holds it, and the key that approved that change;
 - the rule's sentences.
 
 It reads the rules in the packaged change requests and works out the digest of each. It refuses a rule that no
-packaged change request holds at that address with that digest, and a rule in a change that nobody approved.
+packaged change request holds at that address with that digest, a rule in a change that
+nobody approved, and an approval under a key that this owner did not appoint.
 
 The digest is the SHA-256 of the rule as JSON: names sorted, `, ` and `: ` between parts, and every letter outside
 ASCII escaped.

@@ -96,8 +96,8 @@ answers it used.
 the package's identity, the digest of every member, that the package holds no file its root leaves
 out, each snapshot with acceptance checks 1 to 5, the chain from the head, and the list of changed
 artifacts, and each predecessor release beside it, down the chain (`src/release.rs`). An evidence member is digested on its determinative part, so a rebuild
-gives the same identity. `--trace <identity>...` verifies once, then reads each artifact's provenance in the head, and
-finds each rule in the packaged change requests, by its address and its digest, with who approved it
+gives the same identity. `--trace --owner <public key file> <identity>...` verifies once, then reads each artifact's provenance in the head, and
+finds each rule in the packaged change requests, by its address and its digest, with the key that approved it and that the owner appointed
 (`src/change_request.rs`). `--view <identity>...` prints the reading
 view of each artifact, written from its leaf alone; `--view <name>` does the same on a sealed snapshot,
 as a read that leaves a record. The package holds no views (D63). `SPECIFICATION.md` §7
@@ -106,7 +106,7 @@ fixes what it holds.
 ## 6. One condition language, two readers
 
 A constitution states each rule that spans artifacts as a condition. A domain states its rules the
-same way. The conditions crate evaluates a small subset of the Common
+same way: a shared one in its constitution, and a workflow's own in the workflow. The conditions crate evaluates a small subset of the Common
 Expression Language: every expression it accepts is valid CEL. Construction applies constitutions
 with it, and the runtime evaluates domain rules with it, **so both read every rule the same way.**
 
@@ -171,11 +171,15 @@ crates/
         value.rs        the value model
         layout.rs       where each leaf lives
         accept.rs       acceptance checks 1 to 5
-        signature.rs    the operator's signature over a snapshot identity: make a key, sign, verify
+        signature.rs    the operator's signature over a snapshot identity, and a person's over a statement: make a key, sign, verify
     conditions/         crate pgc-ri2-conditions: the condition language
     inspector/          crate pgc-ri2-snapshot-inspector, binary inspect
         lib.rs          the declared reads
         web.rs          the local web page
+        web/explained.rs  the explanations that `--explain` names, each shown only beside its exact condition
+        web/authorization.rs  who may run what
+        web/authority.rs  who may change the rules
+        web/concerns.rs  the platform by its concerns, from the catalog that `--concerns` names and the seal's reads
 ```
 
 ## 10. Rules this repo enforces

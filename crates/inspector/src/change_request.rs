@@ -1,9 +1,10 @@
 //! The rules in the change requests of a release package, as the trace of an artifact needs them.
 //!
-//! A change request holds its rules below `## Authoritative`, in a block of YAML in a small form: a name, a colon, and text, a
+//! A change request holds its rules below `## Authoritative`, in blocks of YAML in a small form: a name, a colon, and text, a
 //! list, or names and values of its own. An artifact names each rule it came from by the rule's address, such as `RGNT/person`, and
 //! by the digest of what the rule holds. Many workflows hold a rule at one address, so the digest decides.
 
+use pgc_ri2_snapshot_format::signature;
 use std::collections::BTreeMap;
 
 use pgc_ri2_snapshot_format::digest;
@@ -214,14 +215,22 @@ fn number(path: &str) -> Option<usize> {
     path.rsplit('/').next()?.strip_prefix("CR_")?.split('_').next()?.parse().ok()
 }
 
+/// The text of every block of rules. The last block of a file holds its cases, or where they start, and no rule.
+fn blocks(text: &str) -> Option<String> {
+    let below = text.split_once("\n## Authoritative\n")?.1;
+    let below = ["\n### Test cases\n", "\n### Where test cases start\n"].iter().fold(below, |b, h| b.split_once(h).map_or(b, |(rules, _)| rules));
+    let found: Vec<&str> = below.split("```yaml\n").skip(1).filter_map(|b| Some(b.split_once("```")?.0)).collect();
+    (!found.is_empty()).then(|| found.join("\n"))
+}
+
 /// Every rule of these change requests, those of a later change first. Files are given by path and text.
 pub fn rules(files: &[(String, String)]) -> Result<Vec<Rule>, String> {
     let mut files: Vec<(usize, &str, &str)> = files.iter().filter_map(|(p, t)| Some((number(p)?, p.as_str(), t.as_str()))).collect();
     files.sort();
     let (mut found, mut front): (Vec<Rule>, BTreeMap<String, Held>) = (Vec::new(), BTreeMap::new());
     for (change, path, text) in files {
-        let below = text.split_once("\n## Authoritative\n").and_then(|(_, b)| b.split_once("```yaml\n")).and_then(|(_, b)| b.split_once("```\n"))
-            .ok_or(format!("{path}: it holds no rules"))?.0;
+        let below = blocks(text).ok_or(format!("{path}: it holds no rules"))?;
+        let below = below.as_str();
         let lines: Vec<(usize, &str)> = below.lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
             .map(|l| (l.len() - l.trim_start_matches(' ').len(), l.trim())).collect();
         let (names, end) = block(&lines, 0, 0).map_err(|e| format!("{path}: {e}"))?;
@@ -262,10 +271,19 @@ fn said(text: &str, heading: &str) -> Vec<String> {
     lines[from..at].iter().map(|l| l[2..].to_string()).filter(|l| !l.starts_with("Moat: ")).collect()
 }
 
-/// Who approved change `n`, as the manifest says.
-pub fn approved_by(manifest: &str, n: usize) -> Option<String> {
-    manifest.lines().skip_while(|l| l.trim() != format!("- cr: {n}")).skip(1).take_while(|l| !l.trim_start().starts_with("- cr: "))
-        .find_map(|l| l.trim().strip_prefix("by: ").map(String::from))
+/// The key whose holder approved change `n`. `owner` must have signed that key's appointment for the domain, and
+/// that key the change's rules.
+pub fn approved_by(manifest: &str, owner: &str, n: usize) -> Result<String, String> {
+    let named = |mut lines: Box<dyn Iterator<Item = &str> + '_>, name: &str| lines.find_map(|l| l.trim().strip_prefix(name).map(String::from));
+    let own = || manifest.lines().skip_while(move |l| l.trim() != format!("- cr: {n}")).skip(1).take_while(|l| !l.trim_start().starts_with("- cr: "));
+    let top = || manifest.lines().take_while(|l| *l != "changes:");
+    let missing = || format!("nobody approved CR_{n}");
+    let (system, key) = (named(Box::new(top()), "system: ").ok_or_else(missing)?, named(Box::new(top()), "key: ").ok_or_else(missing)?);
+    let appointment = named(Box::new(top()), "appointment: ").ok_or(format!("the owner appointed nobody to approve the rules of {system}"))?;
+    signature::check_statement(owner, &appointment, &format!("appoint {system} {key}")).map_err(|why| format!("the owner did not appoint the key that approves the rules of {system}: {why}"))?;
+    let (rules, signed) = (named(Box::new(own()), "rules: ").ok_or_else(missing)?, named(Box::new(own()), "signature: ").ok_or_else(missing)?);
+    signature::check_statement(&key, &signed, &format!("approve {system} CR_{n} {rules}")).map_err(|why| format!("the approval of CR_{n}: {why}"))?;
+    Ok(key)
 }
 
 #[cfg(test)]
@@ -286,6 +304,15 @@ mod tests {
     }
 
     #[test]
+    fn a_parent_holds_its_rules_in_several_blocks() {
+        let one = rules(&[("cr_0/CR_0_PARENT_SHOP.md".into(), PARENT.into())]).unwrap();
+        let split = PARENT.replace("why: It sells.\n", "why: It sells.\n```\n\n### Information model\n\n```yaml\n") + "\n### Where test cases start\n\n```yaml\nstarts:\n  nothing:\n    given: nothing\n```\n";
+        let many = rules(&[("cr_0/CR_0_PARENT_SHOP.md".into(), split)]).unwrap();
+        let told = |r: &[Rule]| r.iter().map(|r| (r.address.clone(), r.digest.clone(), r.says.clone())).collect::<Vec<_>>();
+        assert_eq!(told(&one), told(&many));
+    }
+
+    #[test]
     fn quotes_hold_one_text() {
         assert_eq!(quoted(r#""yes""#).as_deref(), Ok("yes"));
         assert_eq!(quoted(r#""a \"b\" \u00e9 \ud83d\ude00""#).as_deref(), Ok("a \"b\" é 😀"));
@@ -293,8 +320,26 @@ mod tests {
     }
 
     #[test]
-    fn the_manifest_says_who_approved_a_change() {
-        let m = "system: shop\nchanges:\n  - cr: 0\n    request: a\n  - cr: 1\n    approval:\n      by: the shop owner\n";
-        assert_eq!((approved_by(m, 0), approved_by(m, 1).as_deref()), (None, Some("the shop owner")));
+    fn an_approval_counts_only_under_its_signature() {
+        let at = std::env::temp_dir().join(format!("pgc-approval-{}", std::process::id()));
+        let _ = std::fs::remove_file(&at);
+        let key = signature::person_key(&at).unwrap();
+        let signed = signature::sign_statement(&at, "approve shop CR_1 1a2b").unwrap();
+        let appointed = signature::sign_statement(&at, &format!("appoint shop {key}")).unwrap();
+        std::fs::remove_file(&at).unwrap();
+        let owner = key.as_str();
+        let m = format!("system: shop\nkey: {key}\nappointment: {appointed}\nchanges:\n  - cr: 0\n    request: a\n  - cr: 1\n    request: b\n    approval:\n      rules: 1a2b\n      signature: {signed}\n");
+        assert_eq!(approved_by(&m, owner, 1).as_ref(), Ok(&key));
+        assert_eq!(approved_by(&m, owner, 0).unwrap_err(), "nobody approved CR_0");
+        for (a, b) in [("1a2b", "1a2c"), ("system: shop", "system: bank"), ("- cr: 1", "- cr: 2")] {
+            assert!((1..3).all(|n| approved_by(&m.replace(a, b), owner, n).is_err()), "{b}");
+        }
+        // somebody names and appoints a key of their own, and signs the rules with it
+        let other = signature::person_key(&at).unwrap();
+        let sign = |said: &str| signature::sign_statement(&at, said).unwrap();
+        let forged = m.replace(&key, &other).replace(&appointed, &sign(&format!("appoint shop {other}"))).replace(&signed, &sign("approve shop CR_1 1a2b"));
+        std::fs::remove_file(&at).unwrap();
+        assert_eq!(approved_by(&forged, &other, 1).as_ref(), Ok(&other));
+        assert!(approved_by(&forged, owner, 1).unwrap_err().contains("the owner did not appoint the key"));
     }
 }
