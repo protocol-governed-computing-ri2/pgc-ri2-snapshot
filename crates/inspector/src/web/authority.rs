@@ -137,7 +137,7 @@ impl Deciders {
             write!(out, "<dt>May</dt><dd>{}</dd><dt>Accepts through</dt><dd>", decides.join("<br>")).unwrap();
             if let Some(role) = role {
                 write!(out, "The {}, named in {}", words(role), to(base, id, &esc(id))).unwrap();
-                gaps.add("An authority names the role that accepts for it, and nothing declares <b>who holds that role</b>.", to(base, id, &esc(id)));
+                gaps.add("An authority names the role that accepts for it. The runtime store keeps <b>who holds that role</b>, and no declared read returns it.", to(base, id, &esc(id)));
             } else {
                 write!(out, "<span class=refused>Gap: {} names no role</span>", to(base, id, &esc(id))).unwrap();
                 gaps.add("An authority does not say <b>which role accepts for it</b>.", to(base, id, &esc(id)));
@@ -176,7 +176,7 @@ impl Deciders {
         out.push_str("</table></div>");
         gaps.add("<b>Who proposed and who accepted an artifact</b> is sealed in its envelope, and no declared read returns it. This view works out the decider from each authority’s jurisdiction instead.", String::new());
         gaps.add("<b>No declared read answers “who may change this?”</b> The inspector joins authorities, kinds and the profile itself.", String::new());
-        gaps.add("Nothing declares <b>how a domain’s stakeholder is replaced</b>, or who signs for it.", String::new());
+        gaps.add("The owner replaces a domain’s stakeholder by a recorded act, and nothing shows that <b>the parties signed it</b>.", String::new());
         out
     }
 }

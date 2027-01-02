@@ -260,7 +260,7 @@ impl Page<'_> {
             }
             if field(&a.decl, "kind") == "role" {
                 gaps.add("Nothing in a snapshot says <b>who holds a role</b>. The runtime store keeps the holdings, and no declared read returns them.", to(base, id, &words(&format!("{} in {}", field(&a.decl, "actor"), owner(id)))));
-                gaps.add("Nothing declares <b>who may assign or revoke a role</b>. The runtime gives that to the domain’s stakeholder, at the address in the domain’s authority, by its own code.", String::new());
+                gaps.add("No declaration says that a domain’s stakeholder <b>assigns and revokes its roles</b>. The runtime holds to that by its own code.", String::new());
             }
         }
         gaps.add("<b>No declared read answers “what may this person do?”</b> The inspector joins actors, grants and workflows itself, so this page is its answer and not the snapshot’s.", String::new());
