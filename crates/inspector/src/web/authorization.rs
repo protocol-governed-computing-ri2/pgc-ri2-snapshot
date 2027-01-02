@@ -284,7 +284,7 @@ impl Page<'_> {
             }
             if field(&a.decl, "kind") == "role" {
                 gaps.add("Nothing in a snapshot says <b>who holds a role</b>. The runtime store keeps the holdings, and no declared read returns them.", to(base, id, &words(&format!("{} in {}", field(&a.decl, "actor"), owner(id)))));
-                gaps.add("Nothing declares <b>who may assign or revoke a role</b>. The runtime gives that to the domain’s owner by its own code.", String::new());
+                gaps.add("Nothing declares <b>who may assign or revoke a role</b>. The runtime gives that to the domain’s stakeholder, at the address in the domain’s authority, by its own code.", String::new());
             }
         }
         gaps.add("<b>No declared read answers “what may this person do?”</b> The inspector joins actors, grants and workflows itself, so this page is its answer and not the snapshot’s.", String::new());
@@ -539,19 +539,21 @@ impl Deciders {
             let domain = owner(id) != "platform";
             let mine = covered.get(id.as_str());
             let n: usize = mine.map_or(0, |m| m.values().sum());
+            let role = d.str_at(&["accepts_by"]);
             let (who, is) = if domain {
-                (format!("Owner of {}", esc(owner(id))), "One person, named in the domain’s authority")
+                (format!("{} of {}", title(role.unwrap_or("owner")), esc(owner(id))), "One role, named in the domain’s authority")
             } else {
                 (format!("{} authority", title(field(d, "who"))), "An office of the platform")
             };
             write!(out, "<details class=card open><summary><b>{who}</b><span>{is}</span><small>decides on {}</small></summary><div class=inside><dl class=fields>", count(n, "artifact")).unwrap();
             let decides: Vec<_> = strs(d, &["jurisdiction", "decisions"]).into_iter().map(title).collect();
-            write!(out, "<dt>May</dt><dd>{}</dd><dt>Held by</dt><dd>", decides.join("<br>")).unwrap();
-            if d.str_at(&["owner"]).is_some() {
-                write!(out, "The owner named in {}", to(base, id, &esc(id))).unwrap();
+            write!(out, "<dt>May</dt><dd>{}</dd><dt>Accepts through</dt><dd>", decides.join("<br>")).unwrap();
+            if let Some(role) = role {
+                write!(out, "The {}, named in {}", words(role), to(base, id, &esc(id))).unwrap();
+                gaps.add("An authority names the role that accepts for it, and nothing declares <b>who holds that role</b>.", to(base, id, &esc(id)));
             } else {
-                write!(out, "<span class=refused>Gap: {} names nobody</span>", to(base, id, &esc(id))).unwrap();
-                gaps.add("An authority does not say <b>which person or role accepts for it</b>. Every domain names its owner, and no platform authority does.", to(base, id, &esc(id)));
+                write!(out, "<span class=refused>Gap: {} names no role</span>", to(base, id, &esc(id))).unwrap();
+                gaps.add("An authority does not say <b>which role accepts for it</b>.", to(base, id, &esc(id)));
             }
             let from = field(d, "constituted_by");
             write!(out, "</dd><dt>Power comes from</dt><dd>{}</dd>", if from.contains("::") { to(base, from, &esc(from)) } else { format!("The platform’s {}", words(from)) }).unwrap();
@@ -589,7 +591,7 @@ impl Deciders {
         out.push_str("</table></div>");
         gaps.add("<b>Who proposed and who accepted an artifact</b> is sealed in its envelope, and no declared read returns it. This view works out the decider from each authority’s jurisdiction instead.", String::new());
         gaps.add("<b>No declared read answers “who may change this?”</b> The inspector joins authorities, kinds and the profile itself.", String::new());
-        gaps.add("Nothing declares <b>how a domain’s owner is replaced</b>, or who signs for it.", String::new());
+        gaps.add("Nothing declares <b>how a domain’s stakeholder is replaced</b>, or who signs for it.", String::new());
         out
     }
 }
