@@ -177,6 +177,8 @@ crates/
         lib.rs          the declared reads
         web.rs          the local web page
         web/explained.rs  the explanations that `--explain` names, each shown only beside its exact condition
+        web/authorization.rs  who may run what
+        web/authority.rs  who may change the rules
         web/concerns.rs  the platform by its concerns, from the catalog that `--concerns` names and the seal's reads
 ```
 

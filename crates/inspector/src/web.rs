@@ -20,6 +20,7 @@ use pgc_ri2_snapshot_format::Value;
 use pgc_ri2_snapshot_inspector::access::{same_token, UNIDENTIFIED};
 use pgc_ri2_snapshot_inspector::{canonical_text, map, pretty, Inputs, Snapshot};
 
+mod authority;
 mod authorization;
 mod concerns;
 mod explained;
@@ -255,7 +256,8 @@ fn route(snap: &Snapshot, target: &str, principal: &str, evidence: &Path, scoped
         "/kinds" => page.kinds(),
         "/kind-index" => page.kind_index(query),
         "/operations" => page.operations("."),
-        "/authorization" => page.authorization(query),
+        "/authorization" => page.authorization(),
+        "/authority" => page.authority(),
         "/rules" | "/patterns" => page.rules(query, path == "/patterns"),
         "/profile" => page.profile(),
         "/members" => page.members(scoped),
@@ -376,7 +378,7 @@ fn layout(title: &str, body: &str, page: Option<(&str, &Snapshot, &str, bool)>) 
             nav.push_str(&format!(r#"<a href="/family/{}/rules">Family rules</a>"#, snap.identity));
         }
     }
-    for (path, label) in [("/", "Snapshot"), ("/concerns", "Concerns"), ("/kinds", "Kinds map"), ("/kind-index", "Kind index"), ("/authorization", "Authorization"), ("/operations", "Workflows"),
+    for (path, label) in [("/", "Snapshot"), ("/concerns", "Concerns"), ("/kinds", "Kinds map"), ("/kind-index", "Kind index"), ("/authorization", "Authorization"), ("/authority", "Authority"), ("/operations", "Workflows"),
                           ("/rules", "Rules"), ("/patterns", "Patterns"), ("/profile", "Profile"), ("/members", "Members")] {
         if path == "/concerns" && !concerns::given() {
             continue;
@@ -528,18 +530,19 @@ impl Page<'_> {
         Ok(("Workflows".into(), body))
     }
 
-    /// Who may do what: the people of this seal's domains, or the people who decide its rules.
-    fn authorization(&mut self, query: &str) -> Result<(String, String), String> {
-        let governance = authorization::governance(query);
+    /// Who may run what: the people of this seal's domains.
+    fn authorization(&mut self) -> Result<(String, String), String> {
         let mut gaps = authorization::Gaps::default();
-        let content = if governance {
-            let mut view = authorization::Deciders::default();
-            self.deciders(".", &mut view)?;
-            view.render(&mut gaps)
-        } else {
-            self.people(".", &mut gaps)?
-        };
-        Ok(("Authorization".into(), authorization::heading("./authorization", governance, &gaps) + &content + &gaps.render()))
+        let content = self.people(".", &mut gaps)?;
+        Ok(("Authorization".into(), authorization::heading("./authorization", &gaps) + &content + &gaps.render()))
+    }
+
+    /// Who may change the rules: the roles that propose and accept under each authority of this seal.
+    fn authority(&mut self) -> Result<(String, String), String> {
+        let (mut view, mut gaps) = (authority::Deciders::default(), authorization::Gaps::default());
+        self.deciders(".", &mut view)?;
+        let content = view.render(&mut gaps);
+        Ok(("Authority".into(), authority::heading("./authority", &gaps) + &content + &gaps.render()))
     }
 
     fn snapshot_self(&mut self) -> Result<Value, String> {

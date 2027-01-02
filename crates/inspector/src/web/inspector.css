@@ -145,10 +145,9 @@ small{color:var(--warn);background:var(--sand);border-radius:5px;font-size:12px;
 .matrix-scroll{overflow-x:auto}.matrix-scroll .chip{white-space:nowrap;margin-bottom:5px}.matrix-scroll table{width:100%}
 .matrix-scroll th:first-child{min-width:12rem;white-space:nowrap;overflow-wrap:normal}
 
-/* Authorization starts from people. */
-.views{display:inline-flex;gap:4px;padding:4px;margin:0 0 12px;border:1px solid var(--line);border-radius:9px;background:var(--box)}
-.views a,.views strong{padding:7px 14px;border-radius:6px;font-size:14px;font-weight:600}
-.views strong{background:var(--wash);color:var(--accent)}
+/* Who may run what, and who may change the rules. */
+.powers{margin:6px 0;padding-left:22px}
+.powers li{padding:3px 0}
 .verb{display:inline-block;width:22px;text-align:center;font:600 12px/20px ui-monospace,Menlo,monospace;border-radius:4px;color:var(--muted);text-decoration:none;margin-right:2px}
 abbr.verb{cursor:help;color:var(--accent);background:var(--wash)}
 abbr.verb.create,abbr.verb.update{color:var(--warn);background:var(--sand)}
