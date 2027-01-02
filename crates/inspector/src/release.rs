@@ -247,8 +247,8 @@ fn requirements(dir: &Path, root: &Value) -> Vec<(String, String)> {
 
 /// Trace each named artifact of the package's head back to the rules behind it (P4), in order, one block
 /// each. The package must verify first, once. The packaged change requests must hold each rule that an
-/// artifact's provenance names, at its address and with its digest, and the packaged manifest must say who
-/// approved the change that the rule stands in. A refusal names the artifact it stopped at.
+/// artifact's provenance names, at its address and with its digest, and the packaged manifest must hold a
+/// signed approval of the change that the rule stands in. A refusal names the artifact it stopped at.
 pub fn trace(dir: &Path, identities: &[&str]) -> Result<String, String> {
     verify(dir)?;
     let dir = dir.canonicalize().map_err(|e| e.to_string())?;
@@ -284,9 +284,9 @@ fn trace_one(rules: &[Rule], manifest: &str, head: &str, leaves: &[(String, Valu
         let at = a.get("rule").and_then(Value::as_str).unwrap_or("");
         let d = a.get("digest").and_then(Value::as_str).unwrap_or("");
         let r = rules.iter().find(|r| r.address == at && r.digest == d).ok_or(format!("trace: no change request in the package holds the rule {at} with the digest {d}"))?;
-        let by = change_request::approved_by(manifest, r.change).ok_or(format!("trace: nobody approved CR_{}, where the rule {at} stands", r.change))?;
+        let by = change_request::approved_by(manifest, r.change).map_err(|why| format!("trace: {why}, where the rule {at} stands"))?;
         out.push(format!("  {at} · {}", r.heading));
-        out.push(format!("    in {}, approved by {by}", r.file));
+        out.push(format!("    in {}, approved by the holder of the key {by}", r.file));
         out.extend(r.says.iter().map(|s| format!("    {s}")));
     }
     Ok(out.join("\n"))

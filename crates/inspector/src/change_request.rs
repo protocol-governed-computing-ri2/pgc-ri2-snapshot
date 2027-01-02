@@ -4,6 +4,7 @@
 //! list, or names and values of its own. An artifact names each rule it came from by the rule's address, such as `RGNT/person`, and
 //! by the digest of what the rule holds. Many workflows hold a rule at one address, so the digest decides.
 
+use pgc_ri2_snapshot_format::signature;
 use std::collections::BTreeMap;
 
 use pgc_ri2_snapshot_format::digest;
@@ -270,10 +271,16 @@ fn said(text: &str, heading: &str) -> Vec<String> {
     lines[from..at].iter().map(|l| l[2..].to_string()).filter(|l| !l.starts_with("Moat: ")).collect()
 }
 
-/// Who approved change `n`, as the manifest says.
-pub fn approved_by(manifest: &str, n: usize) -> Option<String> {
-    manifest.lines().skip_while(|l| l.trim() != format!("- cr: {n}")).skip(1).take_while(|l| !l.trim_start().starts_with("- cr: "))
-        .find_map(|l| l.trim().strip_prefix("by: ").map(String::from))
+/// The key whose holder approved change `n`, when the signature in the manifest holds over that change's rules.
+pub fn approved_by(manifest: &str, n: usize) -> Result<String, String> {
+    let named = |mut lines: Box<dyn Iterator<Item = &str> + '_>, name: &str| lines.find_map(|l| l.trim().strip_prefix(name).map(String::from));
+    let own = || manifest.lines().skip_while(move |l| l.trim() != format!("- cr: {n}")).skip(1).take_while(|l| !l.trim_start().starts_with("- cr: "));
+    let top = || manifest.lines().take_while(|l| *l != "changes:");
+    let missing = || format!("nobody approved CR_{n}");
+    let (system, key) = (named(Box::new(top()), "system: ").ok_or_else(missing)?, named(Box::new(top()), "key: ").ok_or_else(missing)?);
+    let (rules, signed) = (named(Box::new(own()), "rules: ").ok_or_else(missing)?, named(Box::new(own()), "signature: ").ok_or_else(missing)?);
+    signature::check_statement(&key, &signed, &format!("approve {system} CR_{n} {rules}")).map_err(|why| format!("the approval of CR_{n}: {why}"))?;
+    Ok(key)
 }
 
 #[cfg(test)]
@@ -310,8 +317,17 @@ mod tests {
     }
 
     #[test]
-    fn the_manifest_says_who_approved_a_change() {
-        let m = "system: shop\nchanges:\n  - cr: 0\n    request: a\n  - cr: 1\n    approval:\n      by: the shop owner\n";
-        assert_eq!((approved_by(m, 0), approved_by(m, 1).as_deref()), (None, Some("the shop owner")));
+    fn an_approval_counts_only_under_its_signature() {
+        let at = std::env::temp_dir().join(format!("pgc-approval-{}", std::process::id()));
+        let _ = std::fs::remove_file(&at);
+        let key = signature::person_key(&at).unwrap();
+        let signed = signature::sign_statement(&at, "approve shop CR_1 1a2b").unwrap();
+        std::fs::remove_file(&at).unwrap();
+        let m = format!("system: shop\nkey: {key}\nchanges:\n  - cr: 0\n    request: a\n  - cr: 1\n    request: b\n    approval:\n      rules: 1a2b\n      signature: {signed}\n");
+        assert_eq!(approved_by(&m, 1).as_ref(), Ok(&key));
+        assert_eq!(approved_by(&m, 0).unwrap_err(), "nobody approved CR_0");
+        for (a, b) in [("1a2b", "1a2c"), ("system: shop", "system: bank"), ("- cr: 1", "- cr: 2")] {
+            assert!((1..3).all(|n| approved_by(&m.replace(a, b), n).is_err()), "{b}");
+        }
     }
 }

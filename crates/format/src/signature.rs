@@ -175,6 +175,27 @@ pub fn read_public(pub_file: &Path) -> Result<String, String> {
     Ok(hex(&unhex::<32>(&text, "the trusted key")?))
 }
 
+/// Make a person's private key in `key`, and give its public half. Refuse to replace a key.
+pub fn person_key(key: &Path) -> Result<String, String> {
+    if key.exists() {
+        return Err(format!("{} holds a key already, and a new one would end every signature it can make", key.display()));
+    }
+    keygen(key)?;
+    public_of(key)
+}
+
+/// A person's signature over one statement, such as an approval. The same key and statement always give the same bytes.
+pub fn sign_statement(key_file: &Path, statement: &str) -> Result<String, String> {
+    Ok(hex(&signing_key(key_file)?.sign(statement.as_bytes()).to_bytes()))
+}
+
+/// Whether `signature` is the one that the holder of the public key `key` makes over `statement`.
+pub fn check_statement(key: &str, signature: &str, statement: &str) -> Result<(), String> {
+    let public = VerifyingKey::from_bytes(&unhex::<32>(key, "the public key")?).map_err(|e| format!("the public key: {e}"))?;
+    let s = Signature::from_bytes(&unhex::<64>(signature, "the signature")?);
+    public.verify_strict(statement.as_bytes(), &s).map_err(|_| "the signature does not hold".to_string())
+}
+
 fn identity_of(dir: &Path) -> Result<String, String> {
     Ok(crate::names::placed(dir)?.0)
 }
@@ -230,6 +251,21 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("root.json"), root).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_statement_holds_under_its_own_key_alone() {
+        let t = std::env::temp_dir().join(format!("pgc-person-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&t);
+        let (ann, ben) = (t.join("ann.key"), t.join("ben.key"));
+        let (public, other) = (person_key(&ann).unwrap(), person_key(&ben).unwrap());
+        assert!(person_key(&ann).unwrap_err().contains("holds a key already"));
+        let signed = sign_statement(&ann, "approve shop CR_0 1a").unwrap();
+        check_statement(&public, &signed, "approve shop CR_0 1a").unwrap();
+        for (key, statement) in [(&public, "approve shop CR_1 1a"), (&public, "approve bank CR_0 1a"), (&other, "approve shop CR_0 1a")] {
+            assert!(check_statement(key, &signed, statement).unwrap_err().contains("does not hold"));
+        }
+        std::fs::remove_dir_all(&t).unwrap();
     }
 
     #[test]

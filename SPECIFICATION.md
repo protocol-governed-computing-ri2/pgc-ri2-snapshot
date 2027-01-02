@@ -416,7 +416,8 @@ people read** (D63).
   runs. The others prove how the head was reached.
 - **`requirements/`** holds the domain's change requests up to the release's own, each in its folder under
   `change_requests/`: the parent, a child for each workflow, and the bindings. Beside them sits the manifest,
-  `MANIFEST_<DOMAIN>.yaml`, cut at the release's change request, with the owner's approval of each one.
+  `MANIFEST_<DOMAIN>.yaml`, cut at the release's change request, with the owner's signed approval of each one. The signature covers
+  `approve <domain> CR_<n> <digest of the rules>`, and the manifest names the public key.
 - **`verification/`** holds the cases that the rules give: `RUN_CASES_<DOMAIN>.json`, which anyone can rerun, and
   `STORE_CASES_<DOMAIN>.json`, which says what each store then holds.
 - **`evidence/`** holds the record of each seal, each component check and the run of the cases.
