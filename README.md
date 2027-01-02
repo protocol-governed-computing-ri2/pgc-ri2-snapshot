@@ -39,7 +39,7 @@ I=target/release/inspect
 S=../snapshots/signed_federated.0/genesis/releases/0/binding
 A="--evidence ../evidence --token ../data/platform/operator.token"
 $I $S $A --reads
-$I $S $A platform::PBRO_ARTIFACTS_BY_KIND kind=authority
+$I $S $A platform::PBRO_ARTIFACTS_BY_KIND kind=platform_authority
 $I $S $A platform::PBRO_DETERMINATIONS_ABOUT identity=platform::PPNP_SIGNED_FEDERATED
 $I $S $A --show platform::PPAU_OWNER
 $I $S $A --serve

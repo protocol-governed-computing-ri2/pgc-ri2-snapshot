@@ -171,7 +171,7 @@ crates/
         value.rs        the value model
         layout.rs       where each leaf lives
         accept.rs       acceptance checks 1 to 5
-        signature.rs    the operator's signature over a snapshot identity: make a key, sign, verify
+        signature.rs    the operator's signature over a snapshot identity, and a person's over a statement: make a key, sign, verify
     conditions/         crate pgc-ri2-conditions: the condition language
     inspector/          crate pgc-ri2-snapshot-inspector, binary inspect
         lib.rs          the declared reads
